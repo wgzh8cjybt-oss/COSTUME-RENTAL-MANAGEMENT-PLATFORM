@@ -54,5 +54,7 @@ Zod · React Hook Form · S3-совместимое хранилище · Telegr
   написать тесты и честно отметить в отчёте, что не запускались.
 - Экономить лимиты: не читать весь репозиторий, не перечитывать готовое.
 
-## Команды
-TODO: появятся после каркаса на этапе 2 (dev, test, lint, typecheck, prisma migrate).
+## Команды и код
+`npm run dev` · `npm run worker` · `npm test` (локальный PostgreSQL, `DATABASE_URL_TEST`) · `npm run lint` · `npm run typecheck`.
+Логика — `src/server/services/*`. Миграции: `prisma migrate dev --create-only` → проверить SQL → `migrate deploy`;
+ручной SQL (exclusion constraint, CHECK, триггеры) Prisma не видит — не удалять.

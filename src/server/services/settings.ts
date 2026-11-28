@@ -1,0 +1,148 @@
+import { z } from "zod";
+import type { Prisma } from "@/generated/prisma/client";
+import type { DeliveryMethod } from "@/generated/prisma/enums";
+import { getPrisma } from "@/server/db/client";
+import type { Db } from "@/server/db/tx";
+import type { Actor } from "@/server/auth/actor";
+import { authorize, Permission } from "@/server/auth/permissions";
+import { DomainError } from "@/server/errors";
+import { audit } from "./audit";
+
+/**
+ * Business settings edited by the owner. Every financial / time rule starts EMPTY (null):
+ * the system never invents values (SPEC §10, D-008). Booking is refused with
+ * SETTINGS_INCOMPLETE until the required rules are set.
+ */
+const localizedText = z.object({ uk: z.string().min(1), ru: z.string().min(1).optional() });
+
+/**
+ * How billable rental days are counted (SPEC §10):
+ * - HOURS_24: each started 24 h period on the Kyiv wall clock (owner's choice, D-024);
+ * - NIGHTS: end date − start date;
+ * - CALENDAR_DAYS: end date − start date + 1 (both days included).
+ */
+export const RentalDayMode = z.enum(["HOURS_24", "NIGHTS", "CALENDAR_DAYS"]);
+export type RentalDayMode = z.infer<typeof RentalDayMode>;
+
+const overduePenalty = z.discriminatedUnion("mode", [
+  /** Fixed amount (kopecks) per overdue day per unit. */
+  z.object({ mode: z.literal("FIXED_PER_DAY"), amountPerDay: z.int().positive() }),
+  /** Percent of the unit's day price per overdue day. */
+  z.object({ mode: z.literal("DAY_PRICE_PERCENT"), percent: z.number().positive().max(1000) }),
+]);
+
+export const settingsSchema = z.object({
+  rental: z
+    .object({
+      dayMode: RentalDayMode.nullable().default(null),
+      durationDiscounts: z
+        .array(z.object({ minDays: z.int().min(2), percent: z.number().gt(0).max(100) }))
+        .default([]),
+      fees: z
+        .array(z.object({ code: z.string().min(1).max(40), name: localizedText, amount: z.int().positive() }))
+        .default([]),
+      overduePenalty: overduePenalty.nullable().default(null),
+    })
+    .prefault({}),
+  /** Preparation (before) and return/inspection/cleaning (after) buffers in hours. */
+  buffers: z
+    .object({
+      beforeHours: z.int().min(0).max(24 * 60).nullable().default(null),
+      afterHours: z.int().min(0).max(24 * 60).nullable().default(null),
+    })
+    .prefault({}),
+  novaPoshta: z
+    .object({
+      enabled: z.boolean().default(false),
+      /** Days in transit to the customer, added before the rental start (answer 2, stage 2). */
+      outboundTransitDays: z.int().min(0).max(30).nullable().default(null),
+      /** Days in transit back, added after the rental end. */
+      returnTransitDays: z.int().min(0).max(30).nullable().default(null),
+    })
+    .prefault({}),
+  pickup: z
+    .object({
+      enabled: z.boolean().default(false),
+      address: z.string().min(1).nullable().default(null),
+      instructions: z.string().min(1).nullable().default(null),
+    })
+    .prefault({}),
+  /** Unpaid hold policy (SPEC §7). Off by default; the term is never invented (D-007). */
+  prepayment: z
+    .object({
+      enabled: z.boolean().default(false),
+      holdMinutes: z.int().positive().nullable().default(null),
+    })
+    .prefault({})
+    .refine((p) => !p.enabled || p.holdMinutes !== null, {
+      message: "holdMinutes is required when the prepayment policy is enabled",
+      path: ["holdMinutes"],
+    }),
+});
+
+export type BusinessSettings = z.infer<typeof settingsSchema>;
+export type SettingsPatch = { [K in keyof BusinessSettings]?: Partial<BusinessSettings[K]> };
+
+export async function getSettings(db: Db = getPrisma()): Promise<BusinessSettings> {
+  const row = await db.businessSettings.findUnique({ where: { id: 1 } });
+  return settingsSchema.parse(row?.data ?? {});
+}
+
+/** Shallow-merges each section of the patch and validates the result. */
+export async function updateSettings(actor: Actor, patch: SettingsPatch): Promise<BusinessSettings> {
+  await authorize(actor, Permission.SETTINGS_MANAGE, "settings.update");
+  const db = getPrisma();
+  const current = await getSettings(db);
+  const merged: Record<string, unknown> = { ...current };
+  for (const [section, value] of Object.entries(patch)) {
+    merged[section] = { ...(current as Record<string, object>)[section], ...value };
+  }
+  const parsed = settingsSchema.safeParse(merged);
+  if (!parsed.success) {
+    throw new DomainError("VALIDATION", "Invalid settings", z.treeifyError(parsed.error));
+  }
+  const data = parsed.data as unknown as Prisma.InputJsonValue;
+  await db.$transaction(async (tx) => {
+    await tx.businessSettings.upsert({
+      where: { id: 1 },
+      create: { id: 1, data, updatedById: actor.type === "STAFF" ? actor.staffId : null },
+      update: { data, updatedById: actor.type === "STAFF" ? actor.staffId : null },
+    });
+    await audit(tx, actor, "settings.update", { type: "BusinessSettings", id: "1" }, { patch } as Prisma.InputJsonValue);
+  });
+  return parsed.data;
+}
+
+export type BookingRules = {
+  dayMode: RentalDayMode;
+  bufferBeforeHours: number;
+  bufferAfterHours: number;
+  outboundTransitDays: number;
+  returnTransitDays: number;
+};
+
+/** Returns the rules needed to book with `method`, or throws SETTINGS_INCOMPLETE listing what is missing. */
+export function requireBookingRules(settings: BusinessSettings, method: DeliveryMethod): BookingRules {
+  const missing: string[] = [];
+  if (settings.rental.dayMode === null) missing.push("rental.dayMode");
+  if (settings.buffers.beforeHours === null) missing.push("buffers.beforeHours");
+  if (settings.buffers.afterHours === null) missing.push("buffers.afterHours");
+  if (method === "PICKUP") {
+    if (!settings.pickup.enabled) missing.push("pickup.enabled");
+    if (settings.pickup.address === null) missing.push("pickup.address");
+  } else {
+    if (!settings.novaPoshta.enabled) missing.push("novaPoshta.enabled");
+    if (settings.novaPoshta.outboundTransitDays === null) missing.push("novaPoshta.outboundTransitDays");
+    if (settings.novaPoshta.returnTransitDays === null) missing.push("novaPoshta.returnTransitDays");
+  }
+  if (missing.length > 0) {
+    throw new DomainError("SETTINGS_INCOMPLETE", "Business settings are not complete", { missing });
+  }
+  return {
+    dayMode: settings.rental.dayMode!,
+    bufferBeforeHours: settings.buffers.beforeHours!,
+    bufferAfterHours: settings.buffers.afterHours!,
+    outboundTransitDays: method === "NOVA_POSHTA" ? settings.novaPoshta.outboundTransitDays! : 0,
+    returnTransitDays: method === "NOVA_POSHTA" ? settings.novaPoshta.returnTransitDays! : 0,
+  };
+}

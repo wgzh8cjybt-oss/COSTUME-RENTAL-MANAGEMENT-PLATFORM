@@ -1,0 +1,910 @@
+// Costume Rental Platform — data model (stage 2).
+// Money: integer kopecks (UAH). Times: timestamptz. Rental calendar dates: DATE (Europe/Kyiv).
+// Raw SQL in migrations adds what Prisma cannot express: the exclusion constraint on
+// UnitAllocation.period, CHECK constraints and append-only triggers. See docs/ARCHITECTURE.md.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum Locale {
+  uk
+  ru
+}
+
+enum StaffRole {
+  OWNER
+  STAFF
+}
+
+enum ActorType {
+  CUSTOMER
+  STAFF
+  SYSTEM
+}
+
+enum ProductKind {
+  COSTUME
+  ACCESSORY
+}
+
+enum PublicationStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum AttributeValueType {
+  TEXT
+  NUMBER
+  BOOLEAN
+  ENUM
+}
+
+enum AttributeScope {
+  PRODUCT
+  UNIT
+}
+
+enum UnitState {
+  AVAILABLE
+  RESERVED
+  RENTED
+  AWAITING_INSPECTION
+  CLEANING
+  REPAIR
+  DAMAGED
+  RETIRED
+}
+
+enum TechStatus {
+  UNCHECKED
+  OK
+  FAULTY
+}
+
+enum AllocationKind {
+  BOOKING
+  MANUAL_BLOCK
+}
+
+enum MaintenanceType {
+  CLEANING
+  DRYING
+  REPAIR
+  TECH_CHECK
+}
+
+enum MaintenanceStatus {
+  OPEN
+  DONE
+  CANCELLED
+}
+
+enum BookingStatus {
+  NEW_REQUEST
+  RESERVED
+  AWAITING_PAYMENT
+  PREPARING
+  READY_TO_SHIP
+  SHIPPED_TO_CUSTOMER
+  DELIVERED_TO_CUSTOMER
+  RENTAL_ACTIVE
+  RETURN_EXPECTED
+  RETURN_SHIPPED
+  RETURNED
+  INSPECTION
+  COMPLETED
+  OVERDUE
+  CANCELLED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  REFUNDED
+}
+
+enum DepositStatus {
+  NOT_PAID
+  PAID
+  PARTIALLY_REFUNDED
+  REFUNDED
+  WITHHELD
+}
+
+enum BookingSource {
+  MINI_APP
+  CLIENT_BOT
+  ADMIN
+}
+
+enum DeliveryMethod {
+  PICKUP
+  NOVA_POSHTA
+}
+
+enum DeliveryStatus {
+  PENDING
+  SHIPPED
+  DELIVERED
+  HANDED_OVER
+}
+
+enum ReturnStatus {
+  PENDING
+  SHIPPED
+  RECEIVED
+}
+
+enum WaybillDirection {
+  OUTBOUND
+  RETURN
+}
+
+enum WaybillSource {
+  MANUAL
+  API
+}
+
+enum LedgerEntryType {
+  RENT_CHARGE
+  FEE_CHARGE
+  DELIVERY_CHARGE
+  PENALTY_CHARGE
+  CHARGE_ADJUSTMENT
+  PAYMENT
+  CUSTOMER_REFUND
+  DEPOSIT_RECEIVED
+  DEPOSIT_REFUND
+  DEPOSIT_WITHHOLD
+  EXPENSE
+  REVERSAL
+}
+
+enum MoneyMethod {
+  CASH
+  CARD_TRANSFER
+  OTHER
+}
+
+enum InspectionOutcome {
+  READY
+  CLEANING
+  REPAIR
+  DAMAGED
+  RETIRED
+}
+
+enum MediaKind {
+  ORIGINAL
+  PROCESSED
+}
+
+enum PhotoProcessingStatus {
+  NOT_REQUESTED
+  PENDING
+  PROCESSING
+  DONE
+  FAILED
+}
+
+enum PhotoApprovalStatus {
+  NONE
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum UnitPhotoContext {
+  INTAKE
+  BEFORE_RENTAL
+  AFTER_RENTAL
+  INSPECTION
+  DAMAGE
+}
+
+enum NotificationChannel {
+  TELEGRAM_CLIENT_BOT
+  TELEGRAM_ADMIN_BOT
+}
+
+enum NotificationStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+  CANCELLED
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+}
+
+// ───────────────────────────── People & access ─────────────────────────────
+
+model Customer {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  telegramId  BigInt?   @unique
+  firstName   String?
+  lastName    String?
+  username    String?
+  phone       String? // normalized +380XXXXXXXXX
+  locale      Locale    @default(uk)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+  bookings    Booking[]
+  notifications Notification[]
+}
+
+/// Staff allowlist: only active rows may use the admin bot / owner Mini App.
+model StaffUser {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  telegramId  BigInt    @unique
+  name        String
+  role        StaffRole
+  /// Extra permissions granted by the owner on top of the role (e.g. "finance").
+  permissions String[]  @default([])
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+  notifications Notification[]
+}
+
+// ───────────────────────────── Catalog ─────────────────────────────
+
+/// Localized strings are stored as JSON: {"uk": "...", "ru": "..."}.
+model Category {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  slug        String     @unique
+  parentId    String?    @db.Uuid
+  parent      Category?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children    Category[] @relation("CategoryTree")
+  name        Json
+  sortOrder   Int        @default(0)
+  isPublished Boolean    @default(false)
+  createdAt   DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime   @updatedAt @db.Timestamptz(3)
+  products    Product[]
+  attributeDefinitions AttributeDefinition[]
+}
+
+model Product {
+  id                String            @id @default(uuid(7)) @db.Uuid
+  sku               String            @unique
+  slug              String            @unique
+  kind              ProductKind       @default(COSTUME)
+  isInflatable      Boolean           @default(false)
+  categoryId        String?           @db.Uuid
+  category          Category?         @relation(fields: [categoryId], references: [id])
+  name              Json
+  description       Json?
+  color             String?
+  careInstructions  Json?
+  /// Kopecks per rental day.
+  dayPrice          Int
+  /// Optional price for each day after the first (kopecks). Null = dayPrice.
+  extraDayPrice     Int?
+  /// Kopecks per physical unit.
+  deposit           Int
+  minDays           Int?
+  maxDays           Int?
+  /// Per-product buffer overrides (hours). Null = global setting.
+  bufferBeforeHours Int?
+  bufferAfterHours  Int?
+  status            PublicationStatus @default(DRAFT)
+  isRecommended     Boolean           @default(false)
+  seoTitle          Json?
+  seoDescription    Json?
+  videoUrl          String?
+  /// Purchase cost for payback analytics (kopecks, optional; units may override).
+  purchaseCost      Int?
+  createdAt         DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime          @updatedAt @db.Timestamptz(3)
+  variants          ProductVariant[]
+  units             CostumeUnit[]
+  kitComponents     KitComponent[]
+  attributeValues   ProductAttributeValue[]
+  accessories       ProductAccessory[] @relation("ProductAccessories")
+  accessoryFor      ProductAccessory[] @relation("AccessoryOf")
+  photos            ProductPhoto[]
+  bookingItems      BookingItem[]
+}
+
+/// Size / height variant. Every product has at least one variant (one-size products: one row).
+model ProductVariant {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  productId     String        @db.Uuid
+  product       Product       @relation(fields: [productId], references: [id])
+  sizeLabel     String
+  heightMinCm   Int?
+  heightMaxCm   Int?
+  ageCategory   String?
+  dayPrice      Int?
+  extraDayPrice Int?
+  deposit       Int?
+  sortOrder     Int           @default(0)
+  isActive      Boolean       @default(true)
+  createdAt     DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime      @updatedAt @db.Timestamptz(3)
+  units         CostumeUnit[]
+  bookingItems  BookingItem[]
+
+  @@unique([productId, sizeLabel])
+}
+
+model ProductAccessory {
+  productId     String  @db.Uuid
+  product       Product @relation("ProductAccessories", fields: [productId], references: [id])
+  accessoryId   String  @db.Uuid
+  accessory     Product @relation("AccessoryOf", fields: [accessoryId], references: [id])
+  isRecommended Boolean @default(true)
+  sortOrder     Int     @default(0)
+
+  @@id([productId, accessoryId])
+}
+
+/// Kit composition (e.g. coat, hat, beard; blower and battery pack for inflatables).
+model KitComponent {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  productId  String   @db.Uuid
+  product    Product  @relation(fields: [productId], references: [id])
+  name       Json
+  isRequired Boolean  @default(true)
+  quantity   Int      @default(1)
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+}
+
+/// Admin-defined custom characteristics.
+model AttributeDefinition {
+  id          String             @id @default(uuid(7)) @db.Uuid
+  code        String             @unique
+  name        Json
+  valueType   AttributeValueType
+  scope       AttributeScope
+  options     Json?
+  categoryId  String?            @db.Uuid
+  category    Category?          @relation(fields: [categoryId], references: [id])
+  isFilterable Boolean           @default(false)
+  sortOrder   Int                @default(0)
+  createdAt   DateTime           @default(now()) @db.Timestamptz(3)
+  productValues ProductAttributeValue[]
+  unitValues    UnitAttributeValue[]
+}
+
+model ProductAttributeValue {
+  productId   String              @db.Uuid
+  product     Product             @relation(fields: [productId], references: [id])
+  attributeId String              @db.Uuid
+  attribute   AttributeDefinition @relation(fields: [attributeId], references: [id])
+  value       Json
+
+  @@id([productId, attributeId])
+}
+
+model UnitAttributeValue {
+  unitId      String              @db.Uuid
+  unit        CostumeUnit         @relation(fields: [unitId], references: [id])
+  attributeId String              @db.Uuid
+  attribute   AttributeDefinition @relation(fields: [attributeId], references: [id])
+  value       Json
+
+  @@id([unitId, attributeId])
+}
+
+// ───────────────────────────── Inventory ─────────────────────────────
+
+model Location {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  name      String
+  address   String?
+  isActive  Boolean       @default(true)
+  createdAt DateTime      @default(now()) @db.Timestamptz(3)
+  units     CostumeUnit[]
+}
+
+/// A physical costume (or numbered accessory). Bookings reserve units, not products.
+model CostumeUnit {
+  id                String      @id @default(uuid(7)) @db.Uuid
+  inventoryNumber   String      @unique
+  productId         String      @db.Uuid
+  product           Product     @relation(fields: [productId], references: [id])
+  variantId         String      @db.Uuid
+  variant           ProductVariant @relation(fields: [variantId], references: [id])
+  state             UnitState   @default(AVAILABLE)
+  /// For CLEANING / REPAIR / DAMAGED: expected ready time. Null = blocked indefinitely.
+  readyAt           DateTime?   @db.Timestamptz(3)
+  locationId        String?     @db.Uuid
+  location          Location?   @relation(fields: [locationId], references: [id])
+  acquiredAt        DateTime?   @db.Date
+  purchaseCost      Int?
+  dayPriceOverride  Int?
+  depositOverride   Int?
+  lastCleanedAt     DateTime?   @db.Timestamptz(3)
+  notes             String?
+  // Inflatable-specific (null for regular costumes)
+  powerType         String?
+  hasBatteryPack    Boolean?
+  batteryCondition  String?
+  techStatus        TechStatus  @default(UNCHECKED)
+  techCheckedAt     DateTime?   @db.Timestamptz(3)
+  faults            String?
+  instructions      String?
+  retiredAt         DateTime?   @db.Timestamptz(3)
+  createdAt         DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime    @updatedAt @db.Timestamptz(3)
+  stateHistory      UnitStateHistory[]
+  allocations       UnitAllocation[]
+  maintenanceTasks  MaintenanceTask[]
+  damageReports     DamageReport[]
+  inspections       ReturnInspection[]
+  bookingUnits      BookingItemUnit[]
+  attributeValues   UnitAttributeValue[]
+  photos            UnitPhoto[]
+  ledgerEntries     LedgerEntry[]
+
+  @@index([variantId, state])
+}
+
+/// Append-only (trigger in migration).
+model UnitStateHistory {
+  id        String     @id @default(uuid(7)) @db.Uuid
+  unitId    String     @db.Uuid
+  unit      CostumeUnit @relation(fields: [unitId], references: [id])
+  fromState UnitState?
+  toState   UnitState
+  actorType ActorType
+  actorId   String?    @db.Uuid
+  reason    String?
+  comment   String?
+  createdAt DateTime   @default(now()) @db.Timestamptz(3)
+
+  @@index([unitId, createdAt])
+}
+
+/// Single source of truth for unit occupancy (bookings incl. buffers, manual blocks).
+/// `period` is a generated tstzrange; an exclusion constraint forbids overlapping
+/// active rows for the same unit (see migration SQL).
+model UnitAllocation {
+  id                String          @id @default(uuid(7)) @db.Uuid
+  unitId            String          @db.Uuid
+  unit              CostumeUnit     @relation(fields: [unitId], references: [id])
+  kind              AllocationKind
+  bookingItemUnitId String?         @db.Uuid
+  bookingItemUnit   BookingItemUnit? @relation(fields: [bookingItemUnitId], references: [id])
+  startsAt          DateTime        @db.Timestamptz(3)
+  /// Null = open-ended block.
+  endsAt            DateTime?       @db.Timestamptz(3)
+  /// GENERATED ALWAYS AS (tstzrange("startsAt", "endsAt", '[)')) STORED — see migration.
+  period            Unsupported("tstzrange")? @default(dbgenerated("tstzrange(\"startsAt\", \"endsAt\", '[)'::text)"))
+  active            Boolean         @default(true)
+  reason            String?
+  createdById       String?         @db.Uuid
+  releasedAt        DateTime?       @db.Timestamptz(3)
+  releaseReason     String?
+  createdAt         DateTime        @default(now()) @db.Timestamptz(3)
+
+  @@index([unitId, active])
+  @@index([bookingItemUnitId])
+}
+
+model MaintenanceTask {
+  id              String            @id @default(uuid(7)) @db.Uuid
+  unitId          String            @db.Uuid
+  unit            CostumeUnit       @relation(fields: [unitId], references: [id])
+  type            MaintenanceType
+  status          MaintenanceStatus @default(OPEN)
+  bookingId       String?           @db.Uuid
+  startedAt       DateTime          @default(now()) @db.Timestamptz(3)
+  expectedReadyAt DateTime?         @db.Timestamptz(3)
+  completedAt     DateTime?         @db.Timestamptz(3)
+  /// Kopecks; the expense itself is also posted to the ledger.
+  cost            Int?
+  notes           String?
+  createdById     String?           @db.Uuid
+  createdAt       DateTime          @default(now()) @db.Timestamptz(3)
+
+  @@index([unitId, status])
+}
+
+model DamageReport {
+  id            String            @id @default(uuid(7)) @db.Uuid
+  unitId        String            @db.Uuid
+  unit          CostumeUnit       @relation(fields: [unitId], references: [id])
+  bookingId     String?           @db.Uuid
+  inspectionId  String?           @db.Uuid
+  inspection    ReturnInspection? @relation(fields: [inspectionId], references: [id])
+  description   String
+  estimatedCost Int?
+  createdById   String?           @db.Uuid
+  createdAt     DateTime          @default(now()) @db.Timestamptz(3)
+}
+
+// ───────────────────────────── Bookings ─────────────────────────────
+
+model Booking {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  /// R-YYYY-NNNNNN
+  number          String         @unique
+  customerId      String         @db.Uuid
+  customer        Customer       @relation(fields: [customerId], references: [id])
+  status          BookingStatus
+  paymentStatus   PaymentStatus  @default(UNPAID)
+  depositStatus   DepositStatus  @default(NOT_PAID)
+  source          BookingSource
+  deliveryMethod  DeliveryMethod
+  /// Rental dates as the customer sees them (Europe/Kyiv calendar dates).
+  startDate       DateTime       @db.Date
+  endDate         DateTime       @db.Date
+  /// Exact handover / return times (pickup). Null for Nova Poshta.
+  pickupAt        DateTime?      @db.Timestamptz(3)
+  returnAt        DateTime?      @db.Timestamptz(3)
+  /// Deadline after which the rental is overdue.
+  returnDeadline  DateTime       @db.Timestamptz(3)
+  billableDays    Int
+  /// Unpaid hold expiry (prepayment policy). Null = no automatic release.
+  holdExpiresAt   DateTime?      @db.Timestamptz(3)
+  contactName     String
+  contactPhone    String
+  comment         String?
+  locale          Locale         @default(uk)
+  // Pricing snapshot (kopecks). Deposit is a liability, never revenue.
+  rentAmount      Int
+  discountAmount  Int
+  feesAmount      Int
+  /// Null = not known yet (carrier tariff).
+  deliveryAmount  Int?
+  depositAmount   Int
+  totalDue        Int
+  pricingSnapshot Json
+  idempotencyKey  String?
+  cancelledAt     DateTime?      @db.Timestamptz(3)
+  cancelReason    String?
+  handedOverAt    DateTime?      @db.Timestamptz(3)
+  returnedAt      DateTime?      @db.Timestamptz(3)
+  completedAt     DateTime?      @db.Timestamptz(3)
+  createdAt       DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime       @updatedAt @db.Timestamptz(3)
+  items           BookingItem[]
+  statusHistory   BookingStatusHistory[]
+  ledgerEntries   LedgerEntry[]
+  delivery        Delivery?
+  inspections     ReturnInspection[]
+  notifications   Notification[]
+
+  @@unique([customerId, idempotencyKey])
+  @@index([status])
+  @@index([holdExpiresAt])
+}
+
+model BookingItem {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  bookingId     String          @db.Uuid
+  booking       Booking         @relation(fields: [bookingId], references: [id])
+  productId     String          @db.Uuid
+  product       Product         @relation(fields: [productId], references: [id])
+  variantId     String          @db.Uuid
+  variant       ProductVariant  @relation(fields: [variantId], references: [id])
+  quantity      Int
+  /// Sum of unit rents for this line (kopecks).
+  rentAmount    Int
+  depositAmount Int
+  sortOrder     Int             @default(0)
+  isActive      Boolean         @default(true)
+  createdAt     DateTime        @default(now()) @db.Timestamptz(3)
+  units         BookingItemUnit[]
+}
+
+/// One physical unit assigned to a booking line. `unitId` changes on reassignment
+/// (the change is audited); prices stay as fixed at booking time.
+model BookingItemUnit {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  bookingItemId String       @db.Uuid
+  bookingItem   BookingItem  @relation(fields: [bookingItemId], references: [id])
+  unitId        String       @db.Uuid
+  unit          CostumeUnit  @relation(fields: [unitId], references: [id])
+  dayPrice      Int
+  extraDayPrice Int?
+  rentAmount    Int
+  depositAmount Int
+  isActive      Boolean      @default(true)
+  createdAt     DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @db.Timestamptz(3)
+  allocations   UnitAllocation[]
+
+  @@index([unitId])
+}
+
+/// Append-only (trigger in migration).
+model BookingStatusHistory {
+  id         String         @id @default(uuid(7)) @db.Uuid
+  bookingId  String         @db.Uuid
+  booking    Booking        @relation(fields: [bookingId], references: [id])
+  fromStatus BookingStatus?
+  toStatus   BookingStatus
+  actorType  ActorType
+  actorId    String?        @db.Uuid
+  reason     String?
+  comment    String?
+  createdAt  DateTime       @default(now()) @db.Timestamptz(3)
+
+  @@index([bookingId, createdAt])
+}
+
+model BookingNumberCounter {
+  year      Int @id
+  lastValue Int
+}
+
+// ───────────────────────────── Money ─────────────────────────────
+
+/// Immutable financial journal (UPDATE/DELETE blocked by trigger). Amounts are positive
+/// kopecks except CHARGE_ADJUSTMENT (signed). Corrections: REVERSAL of an entry.
+model LedgerEntry {
+  id              String          @id @default(uuid(7)) @db.Uuid
+  bookingId       String?         @db.Uuid
+  booking         Booking?        @relation(fields: [bookingId], references: [id])
+  unitId          String?         @db.Uuid
+  unit            CostumeUnit?    @relation(fields: [unitId], references: [id])
+  type            LedgerEntryType
+  amount          Int
+  method          MoneyMethod?
+  occurredAt      DateTime        @default(now()) @db.Timestamptz(3)
+  reversesEntryId String?         @unique @db.Uuid
+  reversesEntry   LedgerEntry?    @relation("Reversal", fields: [reversesEntryId], references: [id])
+  reversedBy      LedgerEntry?    @relation("Reversal")
+  reason          String?
+  comment         String?
+  actorType       ActorType
+  actorId         String?         @db.Uuid
+  idempotencyKey  String?         @unique
+  createdAt       DateTime        @default(now()) @db.Timestamptz(3)
+
+  @@index([bookingId, type])
+}
+
+/// Configurable rent payment methods (labels shown to customers/staff).
+model PaymentMethod {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  code      String   @unique
+  name      Json
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+// ───────────────────────────── Delivery & returns ─────────────────────────────
+
+model Delivery {
+  id                 String         @id @default(uuid(7)) @db.Uuid
+  bookingId          String         @unique @db.Uuid
+  booking            Booking        @relation(fields: [bookingId], references: [id])
+  method             DeliveryMethod
+  status             DeliveryStatus @default(PENDING)
+  returnStatus       ReturnStatus   @default(PENDING)
+  recipientName      String?
+  recipientPhone     String?
+  city               String?
+  cityRef            String?
+  warehouse          String?
+  warehouseRef       String?
+  address            String?
+  pickupAddress      String?
+  pickupInstructions String?
+  shippedAt          DateTime?      @db.Timestamptz(3)
+  deliveredAt        DateTime?      @db.Timestamptz(3)
+  handedOverAt       DateTime?      @db.Timestamptz(3)
+  returnShippedAt    DateTime?      @db.Timestamptz(3)
+  returnReceivedAt   DateTime?      @db.Timestamptz(3)
+  createdAt          DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime       @updatedAt @db.Timestamptz(3)
+  waybills           NovaPoshtaWaybill[]
+}
+
+model NovaPoshtaWaybill {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  deliveryId     String           @db.Uuid
+  delivery       Delivery         @relation(fields: [deliveryId], references: [id])
+  direction      WaybillDirection
+  number         String
+  source         WaybillSource
+  trackingStatus String?
+  trackingCode   String?
+  trackedAt      DateTime?        @db.Timestamptz(3)
+  isActive       Boolean          @default(true)
+  idempotencyKey String?          @unique
+  createdById    String?          @db.Uuid
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+
+  @@unique([deliveryId, direction, number])
+  @@index([number])
+}
+
+model ReturnInspection {
+  id              String            @id @default(uuid(7)) @db.Uuid
+  bookingId       String            @db.Uuid
+  booking         Booking           @relation(fields: [bookingId], references: [id])
+  unitId          String            @db.Uuid
+  unit            CostumeUnit       @relation(fields: [unitId], references: [id])
+  completenessOk  Boolean
+  missingItems    Json?
+  isDirty         Boolean
+  isDamaged       Boolean
+  blowerOk        Boolean?
+  batteryOk       Boolean?
+  outcome         InspectionOutcome
+  expectedReadyAt DateTime?         @db.Timestamptz(3)
+  notes           String?
+  inspectedById   String?           @db.Uuid
+  inspectedAt     DateTime          @default(now()) @db.Timestamptz(3)
+  damageReports   DamageReport[]
+  photos          UnitPhoto[]
+
+  @@unique([bookingId, unitId])
+}
+
+// ───────────────────────────── Media (addendum A) ─────────────────────────────
+
+/// A stored object in S3-compatible storage. Originals are never deleted or overwritten.
+model MediaAsset {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  storageKey  String    @unique
+  kind        MediaKind
+  mimeType    String
+  sizeBytes   Int
+  width       Int?
+  height      Int?
+  checksum    String?
+  createdById String?   @db.Uuid
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  originalOf  ProductPhoto[] @relation("PhotoOriginal")
+  processedOf ProductPhoto[] @relation("PhotoProcessed")
+  unitPhotos  UnitPhoto[]
+}
+
+/// Catalog photo: manual order + cover; AI processing is asynchronous and the processed
+/// version is shown to customers only after owner approval.
+model ProductPhoto {
+  id                   String                @id @default(uuid(7)) @db.Uuid
+  productId            String                @db.Uuid
+  product              Product               @relation(fields: [productId], references: [id])
+  originalAssetId      String                @db.Uuid
+  originalAsset        MediaAsset            @relation("PhotoOriginal", fields: [originalAssetId], references: [id])
+  processedAssetId     String?               @db.Uuid
+  processedAsset       MediaAsset?           @relation("PhotoProcessed", fields: [processedAssetId], references: [id])
+  sortOrder            Int                   @default(0)
+  isCover              Boolean               @default(false)
+  isVisible            Boolean               @default(true)
+  processingStatus     PhotoProcessingStatus @default(NOT_REQUESTED)
+  processingOperations Json?
+  processingAttempts   Int                   @default(0)
+  processingError      String?
+  nextAttemptAt        DateTime?             @db.Timestamptz(3)
+  processingStartedAt  DateTime?             @db.Timestamptz(3)
+  approvalStatus       PhotoApprovalStatus   @default(NONE)
+  approvedAt           DateTime?             @db.Timestamptz(3)
+  approvedById         String?               @db.Uuid
+  createdById          String?               @db.Uuid
+  createdAt            DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime              @updatedAt @db.Timestamptz(3)
+
+  @@index([productId, sortOrder])
+  @@index([processingStatus, nextAttemptAt])
+}
+
+/// Condition photos of a physical unit (intake, before/after rental, inspection, damage).
+model UnitPhoto {
+  id           String            @id @default(uuid(7)) @db.Uuid
+  unitId       String            @db.Uuid
+  unit         CostumeUnit       @relation(fields: [unitId], references: [id])
+  assetId      String            @db.Uuid
+  asset        MediaAsset        @relation(fields: [assetId], references: [id])
+  context      UnitPhotoContext
+  bookingId    String?           @db.Uuid
+  inspectionId String?           @db.Uuid
+  inspection   ReturnInspection? @relation(fields: [inspectionId], references: [id])
+  createdById  String?           @db.Uuid
+  createdAt    DateTime          @default(now()) @db.Timestamptz(3)
+}
+
+// ───────────────────────────── Notifications, jobs, inbound events ─────────────────────────────
+
+/// Outbox of user notifications. `dedupeKey` guarantees one notification per event.
+model Notification {
+  id          String              @id @default(uuid(7)) @db.Uuid
+  dedupeKey   String              @unique
+  channel     NotificationChannel
+  customerId  String?             @db.Uuid
+  customer    Customer?           @relation(fields: [customerId], references: [id])
+  staffUserId String?             @db.Uuid
+  staffUser   StaffUser?          @relation(fields: [staffUserId], references: [id])
+  bookingId   String?             @db.Uuid
+  booking     Booking?            @relation(fields: [bookingId], references: [id])
+  templateKey String
+  payload     Json
+  status      NotificationStatus  @default(PENDING)
+  attempts    Int                 @default(0)
+  lastError   String?
+  sentAt      DateTime?           @db.Timestamptz(3)
+  createdAt   DateTime            @default(now()) @db.Timestamptz(3)
+
+  @@index([status, createdAt])
+}
+
+/// Generic background job queue (claimed with FOR UPDATE SKIP LOCKED).
+model Job {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  type        String
+  payload     Json
+  status      JobStatus @default(PENDING)
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  runAt       DateTime  @default(now()) @db.Timestamptz(3)
+  lockedAt    DateTime? @db.Timestamptz(3)
+  lockedBy    String?
+  lastError   String?
+  dedupeKey   String?   @unique
+  finishedAt  DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([status, runAt])
+}
+
+/// Deduplication of inbound webhooks / external events.
+model InboundEvent {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  source      String
+  externalId  String
+  receivedAt  DateTime  @default(now()) @db.Timestamptz(3)
+  processedAt DateTime? @db.Timestamptz(3)
+
+  @@unique([source, externalId])
+}
+
+// ───────────────────────────── Settings, texts, audit ─────────────────────────────
+
+/// Singleton row (id = 1). JSON validated by the Zod schema in the settings service.
+model BusinessSettings {
+  id          Int      @id @default(1)
+  data        Json
+  updatedById String?  @db.Uuid
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+}
+
+/// Admin-editable texts and notification templates per locale.
+model TextEntry {
+  key       String
+  locale    Locale
+  value     String
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@id([key, locale])
+}
+
+/// Append-only (trigger in migration).
+model AuditLog {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  actorType  ActorType
+  actorId    String?   @db.Uuid
+  action     String
+  entityType String?
+  entityId   String?
+  success    Boolean   @default(true)
+  data       Json?
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}

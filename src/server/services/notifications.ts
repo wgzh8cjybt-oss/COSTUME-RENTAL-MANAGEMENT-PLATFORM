@@ -1,0 +1,74 @@
+import type { Prisma } from "@/generated/prisma/client";
+import type { Tx } from "@/server/db/tx";
+
+/**
+ * Notification outbox (SPEC §19). Rows are written in the same transaction as the change
+ * that caused them; `dedupeKey` makes enqueueing idempotent. Sending happens in the bots
+ * (stage 6A / 5) — until then rows stay PENDING.
+ */
+export const Template = {
+  BOOKING_CONFIRMED: "booking.confirmed",
+  BOOKING_CANCELLED: "booking.cancelled",
+  BOOKING_DATES_CHANGED: "booking.dates_changed",
+  BOOKING_ITEMS_CHANGED: "booking.items_changed",
+  PAYMENT_AWAITED: "payment.awaited",
+  PAYMENT_CONFIRMED: "payment.confirmed",
+  DEPOSIT_RECEIVED: "deposit.received",
+  SHIPPED: "delivery.shipped",
+  DELIVERED: "delivery.delivered",
+  RETURN_EXPECTED: "return.expected",
+  RETURN_RECEIVED: "return.received",
+  DEPOSIT_REFUNDED: "deposit.refunded",
+  OVERDUE: "booking.overdue",
+  HOLD_EXPIRED: "booking.hold_expired",
+  ADMIN_NEW_BOOKING: "admin.new_booking",
+  ADMIN_UNIT_CONFLICT: "admin.unit_conflict",
+  ADMIN_BOOKING_CANCELLED: "admin.booking_cancelled",
+} as const;
+export type TemplateKey = (typeof Template)[keyof typeof Template];
+
+export async function notifyCustomer(
+  tx: Tx,
+  input: {
+    customerId: string;
+    bookingId?: string | null;
+    template: TemplateKey;
+    /** Unique id of the triggering event (e.g. ledger entry id, history id). */
+    eventKey: string;
+    payload: Prisma.InputJsonValue;
+  },
+): Promise<void> {
+  await tx.notification.createMany({
+    data: [
+      {
+        dedupeKey: `${input.template}:${input.eventKey}`,
+        channel: "TELEGRAM_CLIENT_BOT",
+        customerId: input.customerId,
+        bookingId: input.bookingId ?? null,
+        templateKey: input.template,
+        payload: input.payload,
+      },
+    ],
+    skipDuplicates: true,
+  });
+}
+
+/** One notification per active staff member. */
+export async function notifyStaff(
+  tx: Tx,
+  input: { bookingId?: string | null; template: TemplateKey; eventKey: string; payload: Prisma.InputJsonValue },
+): Promise<void> {
+  const staff = await tx.staffUser.findMany({ where: { isActive: true }, select: { id: true } });
+  if (staff.length === 0) return;
+  await tx.notification.createMany({
+    data: staff.map((s) => ({
+      dedupeKey: `${input.template}:${input.eventKey}:${s.id}`,
+      channel: "TELEGRAM_ADMIN_BOT" as const,
+      staffUserId: s.id,
+      bookingId: input.bookingId ?? null,
+      templateKey: input.template,
+      payload: input.payload,
+    })),
+    skipDuplicates: true,
+  });
+}
