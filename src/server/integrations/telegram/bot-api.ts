@@ -1,0 +1,127 @@
+/**
+ * Minimal Telegram Bot API client (fetch-based, no SDK — D-042). The token is never logged:
+ * errors carry only the method name, Telegram's error code and description.
+ * The transport is injectable so tests can stand in for api.telegram.org.
+ */
+export type Fetch = (input: string, init: RequestInit) => Promise<Response>;
+
+export class TelegramApiError extends Error {
+  constructor(
+    readonly method: string,
+    readonly errorCode: number,
+    readonly description: string,
+    readonly retryAfterSeconds?: number,
+  ) {
+    super(`Telegram ${method} failed: ${errorCode} ${description}`);
+    this.name = "TelegramApiError";
+  }
+  /** User blocked the bot, never started it, or the chat does not exist: do not retry. */
+  get isPermanent(): boolean {
+    return this.errorCode === 403 || (this.errorCode === 400 && /chat not found|user is deactivated/i.test(this.description));
+  }
+}
+
+export type InlineButton =
+  | { text: string; callback_data: string }
+  | { text: string; url: string }
+  | { text: string; web_app: { url: string } };
+
+export type ReplyMarkup = { inline_keyboard: InlineButton[][] };
+
+export class TelegramBotApi {
+  constructor(
+    private readonly token: string,
+    private readonly fetchImpl: Fetch = (input, init) => fetch(input, init),
+    private readonly baseUrl = "https://api.telegram.org",
+  ) {
+    if (!/^\d+:[\w-]{10,}$/.test(token)) throw new Error("Malformed Telegram bot token");
+  }
+
+  async call<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.baseUrl}/bot${this.token}/${method}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(params),
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (error) {
+      throw new TelegramApiError(method, 0, error instanceof Error ? error.name : "network error");
+    }
+    const body = (await res.json().catch(() => null)) as
+      | { ok: true; result: T }
+      | { ok: false; error_code: number; description: string; parameters?: { retry_after?: number } }
+      | null;
+    if (!body) throw new TelegramApiError(method, res.status, "invalid response");
+    if (!body.ok) throw new TelegramApiError(method, body.error_code, body.description, body.parameters?.retry_after);
+    return body.result;
+  }
+
+  sendMessage(chatId: number | bigint | string, text: string, extra: { reply_markup?: ReplyMarkup; disable_notification?: boolean } = {}) {
+    return this.call<{ message_id: number }>("sendMessage", {
+      chat_id: chatId.toString(), text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...extra,
+    });
+  }
+
+  answerCallbackQuery(id: string, text?: string) {
+    return this.call<boolean>("answerCallbackQuery", { callback_query_id: id, ...(text ? { text } : {}) });
+  }
+
+  getMe() {
+    return this.call<{ id: number; username: string; first_name: string }>("getMe");
+  }
+
+  setWebhook(url: string, secretToken: string) {
+    return this.call<boolean>("setWebhook", {
+      url, secret_token: secretToken, allowed_updates: ["message", "callback_query"], drop_pending_updates: false,
+    });
+  }
+
+  deleteWebhook() {
+    return this.call<boolean>("deleteWebhook", { drop_pending_updates: false });
+  }
+
+  getUpdates(offset: number, timeoutSeconds: number) {
+    return this.call<TelegramUpdate[]>("getUpdates", { offset, timeout: timeoutSeconds, allowed_updates: ["message", "callback_query"] });
+  }
+
+  setMyCommands(commands: Array<{ command: string; description: string }>, languageCode?: string) {
+    return this.call<boolean>("setMyCommands", { commands, ...(languageCode ? { language_code: languageCode } : {}) });
+  }
+
+  setChatMenuButton(text: string, url: string) {
+    return this.call<boolean>("setChatMenuButton", { menu_button: { type: "web_app", text, web_app: { url } } });
+  }
+}
+
+/** Subset of Telegram Update we handle. */
+export type TelegramUser = { id: number; is_bot?: boolean; first_name?: string; last_name?: string; username?: string; language_code?: string };
+export type TelegramUpdate = {
+  update_id: number;
+  message?: {
+    message_id: number;
+    from?: TelegramUser;
+    chat: { id: number; type: string };
+    text?: string;
+    photo?: unknown;
+    document?: unknown;
+    sticker?: unknown;
+  };
+  callback_query?: {
+    id: string;
+    from: TelegramUser;
+    data?: string;
+    message?: { message_id: number; chat: { id: number; type: string } };
+  };
+};
+
+export function clientBotApi(fetchImpl?: Fetch): TelegramBotApi | null {
+  const token = process.env.TELEGRAM_CLIENT_BOT_TOKEN;
+  return token ? new TelegramBotApi(token, fetchImpl) : null;
+}
+
+/** Escapes user/DB values for parse_mode=HTML. */
+export function escapeHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}

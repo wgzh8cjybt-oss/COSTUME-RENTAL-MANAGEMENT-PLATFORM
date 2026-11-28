@@ -242,10 +242,13 @@ model Customer {
   username    String?
   phone       String? // normalized +380XXXXXXXXX
   locale      Locale    @default(uk)
+  /// Set when Telegram refuses delivery (user blocked the bot / never started it).
+  botBlockedAt DateTime? @db.Timestamptz(3)
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
   bookings    Booking[]
   notifications Notification[]
+  supportMessages SupportMessage[]
 }
 
 /// Staff allowlist: only active rows may use the admin bot / owner Mini App.
@@ -837,10 +840,34 @@ model Notification {
   status      NotificationStatus  @default(PENDING)
   attempts    Int                 @default(0)
   lastError   String?
+  /// Retry time after a transient failure (rate limit, network).
+  nextAttemptAt DateTime?         @db.Timestamptz(3)
+  /// Set while a sender holds the row (SENDING); stale locks are reclaimed.
+  lockedAt    DateTime?           @db.Timestamptz(3)
   sentAt      DateTime?           @db.Timestamptz(3)
   createdAt   DateTime            @default(now()) @db.Timestamptz(3)
 
   @@index([status, createdAt])
+  @@index([channel, status, nextAttemptAt])
+}
+
+enum SupportDirection {
+  IN
+  OUT
+}
+
+/// Customer ↔ staff messages via the client bot ("Підтримка"); forwarded to the admin bot.
+model SupportMessage {
+  id                String           @id @default(uuid(7)) @db.Uuid
+  customerId        String           @db.Uuid
+  customer          Customer         @relation(fields: [customerId], references: [id])
+  direction         SupportDirection
+  text              String
+  telegramMessageId BigInt?
+  staffUserId       String?          @db.Uuid
+  createdAt         DateTime         @default(now()) @db.Timestamptz(3)
+
+  @@index([customerId, createdAt])
 }
 
 /// Generic background job queue (claimed with FOR UPDATE SKIP LOCKED).

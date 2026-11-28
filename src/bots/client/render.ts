@@ -1,0 +1,86 @@
+import type { Locale } from "@/generated/prisma/enums";
+import { dbDateToLocal, formatDate, formatDateTime } from "@/lib/dates";
+import { formatUAH } from "@/lib/money";
+import { translate, type MessageKey } from "@/i18n/dictionaries";
+import type { Db } from "@/server/db/tx";
+import { escapeHtml, type ReplyMarkup } from "@/server/integrations/telegram/bot-api";
+import { getSettings } from "@/server/services/settings";
+import { BOT_TEXTS, fill, NOTIFICATION_TEXTS, type BotTextKey, type ClientNotificationKey } from "./messages";
+
+/** Mini App URL for web_app buttons; Telegram requires HTTPS, otherwise buttons are omitted. */
+export function miniAppUrl(path = "/"): string | null {
+  const base = process.env.APP_BASE_URL;
+  if (!base || !base.startsWith("https://")) return null;
+  return `${base.replace(/\/$/, "")}${path}`;
+}
+
+async function override(db: Db, key: string, locale: Locale): Promise<string | null> {
+  const rows = await db.textEntry.findMany({ where: { key, locale: { in: [locale, "uk"] } } });
+  return rows.find((r) => r.locale === locale)?.value ?? rows.find((r) => r.locale === "uk")?.value ?? null;
+}
+
+export async function botText(db: Db, key: BotTextKey, locale: Locale): Promise<string> {
+  return (await override(db, `bot.${key}`, locale)) ?? BOT_TEXTS[key][locale] ?? BOT_TEXTS[key].uk;
+}
+
+export function isClientNotification(key: string): key is ClientNotificationKey {
+  return key in NOTIFICATION_TEXTS;
+}
+
+/** Builds the Telegram message for a queued customer notification from the CURRENT booking data. */
+export async function renderClientNotification(
+  db: Db,
+  n: { templateKey: string; payload: unknown; bookingId: string | null; locale: Locale },
+): Promise<{ text: string; replyMarkup?: ReplyMarkup } | null> {
+  if (!isClientNotification(n.templateKey)) return null;
+  const locale = n.locale;
+  const template =
+    (await override(db, `notification.${n.templateKey}`, locale)) ??
+    NOTIFICATION_TEXTS[n.templateKey][locale] ??
+    NOTIFICATION_TEXTS[n.templateKey].uk;
+  const settings = await getSettings(db);
+  const payload = (n.payload ?? {}) as Record<string, unknown>;
+  const vars: Record<string, string | undefined> = {
+    brand: escapeHtml(settings.brand.name),
+    number: typeof payload.number === "string" ? escapeHtml(payload.number) : undefined,
+    amount: typeof payload.amount === "number" ? formatUAH(payload.amount) : undefined,
+    address: typeof payload.address === "string" ? escapeHtml(payload.address) : undefined,
+  };
+
+  const booking = n.bookingId
+    ? await db.booking.findUnique({
+        where: { id: n.bookingId },
+        include: { delivery: { include: { waybills: { where: { isActive: true } } } } },
+      })
+    : null;
+  if (booking) {
+    const pickup = booking.deliveryMethod === "PICKUP";
+    vars.number = escapeHtml(booking.number);
+    vars.period = pickup && booking.pickupAt && booking.returnAt
+      ? `${formatDateTime(booking.pickupAt)} – ${formatDateTime(booking.returnAt)}`
+      : `${formatDate(dbDateToLocal(booking.startDate))} – ${formatDate(dbDateToLocal(booking.endDate))}`;
+    vars.method = await botText(db, pickup ? "methodPickup" : "methodNovaPoshta", locale);
+    vars.rent = formatUAH(booking.rentAmount);
+    vars.deposit = formatUAH(booking.depositAmount);
+    vars.total = formatUAH(booking.totalDue);
+    vars.payment = translate(locale, `payment.${booking.paymentStatus}` as MessageKey).toLowerCase();
+    vars.address ??= booking.delivery?.pickupAddress ? escapeHtml(booking.delivery.pickupAddress) : "";
+    vars.ttn = escapeHtml(booking.delivery?.waybills.find((w) => w.direction === "OUTBOUND")?.number ?? "");
+    vars.ttnBack = escapeHtml(booking.delivery?.waybills.find((w) => w.direction === "RETURN")?.number ?? "");
+    // Nova Poshta: the parcel must be sent back during the end date.
+    vars.deadline = pickup && booking.returnAt ? formatDateTime(booking.returnAt) : formatDate(dbDateToLocal(booking.endDate));
+    if (booking.holdExpiresAt && booking.paymentStatus === "UNPAID") {
+      vars.holdUntil = formatDateTime(booking.holdExpiresAt);
+      vars.holdLine = fill(await botText(db, "holdLine", locale), vars);
+    }
+    vars.returnHow = fill(await botText(db, pickup ? "returnPickup" : "returnNovaPoshta", locale), vars);
+  }
+
+  const details = booking ? miniAppUrl(`/rentals/${booking.id}`) : null;
+  return {
+    text: fill(template, vars),
+    replyMarkup: details
+      ? { inline_keyboard: [[{ text: await botText(db, "btnDetails", locale), web_app: { url: details } }]] }
+      : undefined,
+  };
+}

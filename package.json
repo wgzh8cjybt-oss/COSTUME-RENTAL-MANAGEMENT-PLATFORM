@@ -20,7 +20,9 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:test:deploy": "dotenv -v DATABASE_URL=$DATABASE_URL_TEST -- prisma migrate deploy",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "bot:setup": "tsx scripts/telegram-setup.ts",
+    "bot:poll": "tsx scripts/telegram-client-poll.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "7.0.9",

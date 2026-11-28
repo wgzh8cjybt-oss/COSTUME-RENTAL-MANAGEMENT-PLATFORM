@@ -81,6 +81,20 @@ export const settingsSchema = z.object({
       message: "openTime must be before closeTime",
       path: ["closeTime"],
     }),
+  /** Brand shown in bot messages. "Costume Rental" is the owner's temporary name (D-043). */
+  brand: z.object({ name: z.string().trim().min(1).max(60).default("Costume Rental") }).prefault({}),
+  /**
+   * Customer notifications. Return reminders: the owner picks any of 24 / 12 / 8 / 4 hours before
+   * the return deadline (stage 6A); none selected = no reminders.
+   */
+  notifications: z
+    .object({
+      returnReminderHours: z
+        .array(z.union([z.literal(24), z.literal(12), z.literal(8), z.literal(4)]))
+        .default([])
+        .transform((hours) => [...new Set(hours)].sort((a, b) => b - a)),
+    })
+    .prefault({}),
   /** Unpaid hold policy (SPEC §7). Off by default; the term is never invented (D-007). */
   prepayment: z
     .object({
