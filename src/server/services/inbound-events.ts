@@ -1,3 +1,4 @@
+import { getPrisma } from "@/server/db/client";
 import { withTransaction, type Tx } from "@/server/db/tx";
 
 /**
@@ -5,6 +6,17 @@ import { withTransaction, type Tx } from "@/server/db/tx";
  * The dedupe row and the handler's effects commit together: a duplicate delivery is a no-op,
  * a failed handler leaves no row so the sender's retry is processed.
  */
+/**
+ * Marks an event as received; false when it was already seen. Used where the handler runs its
+ * own transactions (admin bot): a duplicate delivery never repeats an operation; a failed one
+ * is not retried automatically (staff can press the button again; money ops are idempotent).
+ */
+export async function claimInboundEvent(source: string, externalId: string): Promise<boolean> {
+  const db = getPrisma();
+  const inserted = await db.inboundEvent.createMany({ data: [{ source, externalId, processedAt: new Date() }], skipDuplicates: true });
+  return inserted.count === 1;
+}
+
 export async function processInboundOnce<T>(
   source: string,
   externalId: string,

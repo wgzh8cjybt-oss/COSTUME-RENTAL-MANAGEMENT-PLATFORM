@@ -35,7 +35,10 @@ const overduePenalty = z.discriminatedUnion("mode", [
 export const settingsSchema = z.object({
   rental: z
     .object({
-      dayMode: RentalDayMode.nullable().default(null),
+      /** Owner: 24-hour days (D-024). */
+      dayMode: RentalDayMode.nullable().default("HOURS_24"),
+      /** Owner: minimum rental 24 hours (stage 5, D-049). Null = no minimum beyond products' own. */
+      minRentalHours: z.int().min(1).max(24 * 60).nullable().default(24),
       durationDiscounts: z
         .array(z.object({ minDays: z.int().min(2), percent: z.number().gt(0).max(100) }))
         .default([]),
@@ -71,7 +74,7 @@ export const settingsSchema = z.object({
       address: z.string().min(1).nullable().default(null),
       instructions: z.string().min(1).nullable().default(null),
       /** ISO weekdays when handover/return is possible: 1 = Mon … 7 = Sun (owner: Mon–Sat, D-038). */
-      weekdays: z.array(z.int().min(1).max(7)).default([]),
+      weekdays: z.array(z.int().min(1).max(7)).default([1, 2, 3, 4, 5, 6]),
       openTime: hhmm.nullable().default(null),
       closeTime: hhmm.nullable().default(null),
       slotMinutes: z.int().min(5).max(24 * 60).nullable().default(null),
@@ -84,14 +87,14 @@ export const settingsSchema = z.object({
   /** Brand shown in the bots and the Mini App — chosen by the owner (D-043), editable here. */
   brand: z.object({ name: z.string().trim().min(1).max(60).default("Агентство «Святкове сяйво»") }).prefault({}),
   /**
-   * Customer notifications. Return reminders: the owner picks any of 24 / 12 / 8 / 4 hours before
-   * the return deadline (stage 6A); none selected = no reminders.
+   * Customer notifications. Return reminders: any of 24 / 12 / 8 / 4 / 2 hours before the deadline; owner's
+   * choice 24 + 4 + 2 (stages 6A/5, D-044); an empty list = no reminders.
    */
   notifications: z
     .object({
       returnReminderHours: z
-        .array(z.union([z.literal(24), z.literal(12), z.literal(8), z.literal(4)]))
-        .default([])
+        .array(z.union([z.literal(24), z.literal(12), z.literal(8), z.literal(4), z.literal(2)]))
+        .default([24, 4, 2])
         .transform((hours) => [...new Set(hours)].sort((a, b) => b - a)),
     })
     .prefault({}),

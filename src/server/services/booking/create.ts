@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import type { Product, ProductVariant } from "@/generated/prisma/client";
-import { addMinutes, isLocalDate, isLocalDateTime, kyivDateOf, kyivLocalToInstant, localDateToDb } from "@/lib/dates";
+import { addMinutes, diffDays, isLocalDate, isLocalDateTime, kyivDateOf, kyivLocalToInstant, localDateToDb, wallClockMinutes } from "@/lib/dates";
 import { normalizeUaPhone } from "@/lib/phone";
 import { getPrisma } from "@/server/db/client";
 import { isUniqueViolation, withTransaction, type Db } from "@/server/db/tx";
@@ -133,9 +133,21 @@ export async function loadLines(
   return lines.sort((a, b) => a.variant.id.localeCompare(b.variant.id));
 }
 
-/** Validates min/max rental days per product and lead time; returns billable days. */
-export function validateRentalTerms(lines: BookingLine[], period: RentalPeriod, rules: BookingRules, now: Date): number {
+/** Validates the global minimum (hours), min/max rental days per product and lead time; returns billable days. */
+export function validateRentalTerms(
+  lines: BookingLine[],
+  period: RentalPeriod,
+  rules: BookingRules,
+  now: Date,
+  minRentalHours: number | null = null,
+): number {
   const days = billableDays(rules.dayMode, period);
+  if (minRentalHours !== null) {
+    const hours = period.method === "PICKUP" ? wallClockMinutes(period.pickupAt, period.returnAt) / 60 : diffDays(period.startDate, period.endDate) * 24;
+    if (hours < minRentalHours) {
+      throw new DomainError("RENTAL_TOO_SHORT", "Rental is shorter than the minimum", { minHours: minRentalHours, hours });
+    }
+  }
   for (const { variant } of lines) {
     const p = variant.product;
     if (p.minDays !== null && days < p.minDays) {
@@ -189,7 +201,7 @@ export async function checkAvailability(raw: {
   const settings = await getSettings(db);
   const rules = requireBookingRules(settings, raw.deliveryMethod);
   const lines = await loadLines(db, parseInput(bookingLinesSchema, raw.items), { publishedOnly: true });
-  const days = validateRentalTerms(lines, period, rules, opts.now ?? new Date());
+  const days = validateRentalTerms(lines, period, rules, opts.now ?? new Date(), settings.rental.minRentalHours);
   assertPickupSlots(settings, period);
   const result = await countLines(db, lines, period, rules);
   const unavailable = result.filter((l) => l.available < l.requested);
@@ -323,7 +335,7 @@ export async function createBooking(
   const rules = requireBookingRules(settings, input.deliveryMethod);
   const period = buildPeriod(input);
   const lines = await loadLines(db, input.items, { publishedOnly: actor.type === "CUSTOMER" });
-  const days = validateRentalTerms(lines, period, rules, now);
+  const days = validateRentalTerms(lines, period, rules, now, settings.rental.minRentalHours);
   if (actor.type === "CUSTOMER") assertPickupSlots(settings, period);
 
   try {

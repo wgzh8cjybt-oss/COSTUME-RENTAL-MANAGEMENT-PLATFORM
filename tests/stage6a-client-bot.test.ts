@@ -52,8 +52,8 @@ describe("client bot texts", () => {
     }
     for (const [k, v] of Object.entries(BOT_TEXTS)) expect(v.uk && v.ru, k).toBeTruthy();
   });
-  it("reminder hours accept only 24 / 12 / 8 / 4", () => {
-    expect(settingsSchema.parse({ notifications: { returnReminderHours: [4, 24, 24] } }).notifications.returnReminderHours).toEqual([24, 4]);
+  it("reminder hours accept only 24 / 12 / 8 / 4 / 2", () => {
+    expect(settingsSchema.parse({ notifications: { returnReminderHours: [2, 4, 24, 24] } }).notifications.returnReminderHours).toEqual([24, 4, 2]);
     expect(settingsSchema.safeParse({ notifications: { returnReminderHours: [6] } }).success).toBe(false);
   });
 });
@@ -251,9 +251,9 @@ describe("return reminders 24 / 12 / 8 / 4 h", () => {
     expect(tg.messages().some((m) => String(m.body.text).includes("Нагадування"))).toBe(true);
   });
 
-  it("no reminders until the owner chooses hours", async () => {
+  it("an empty choice disables reminders; only allowed hours are accepted", async () => {
     const owner = await makeOwner();
-    await configure(owner);
+    await configure(owner, { notifications: { returnReminderHours: [] } });
     expect(await enqueueReturnReminders({ now: NOW })).toBe(0);
     await expectDomainError(updateSettings(owner, { notifications: { returnReminderHours: [6 as 4] } }), "VALIDATION");
   });

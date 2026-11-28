@@ -2,12 +2,12 @@ import "dotenv/config";
 import { hostname } from "node:os";
 import { enqueueReturnReminders, expireUnpaidHolds, markOverdueBookings } from "@/server/services/booking";
 import { claimJobs, completeJob, failJob, jobHandlers } from "@/server/jobs/queue";
-import { sendClientNotifications } from "@/server/jobs/notification-sender";
-import { clientBotApi } from "@/server/integrations/telegram/bot-api";
+import { sendAdminNotifications, sendClientNotifications } from "@/server/jobs/notification-sender";
+import { adminBotApi, clientBotApi } from "@/server/integrations/telegram/bot-api";
 
 /**
  * Background worker (same codebase as the app):
- * - every 5 s: send queued customer notifications through the client bot;
+ * - every 5 s: send queued notifications through the client and admin bots;
  * - every 60 s: expire unpaid holds, mark overdue rentals, queue return reminders, run jobs.
  * Without TELEGRAM_CLIENT_BOT_TOKEN notifications simply stay queued (nothing is faked).
  */
@@ -43,13 +43,19 @@ async function main() {
   process.on("SIGTERM", () => (stopping = true));
   process.on("SIGINT", () => (stopping = true));
   const api = clientBotApi();
+  const adminApi = adminBotApi();
   if (!api) console.warn("TELEGRAM_CLIENT_BOT_TOKEN is not set: customer notifications stay queued.");
+  if (!adminApi) console.warn("TELEGRAM_ADMIN_BOT_TOKEN is not set: staff notifications stay queued.");
   for (let tick = 0; !stopping; tick++) {
     try {
       if (tick % SLOW_EVERY === 0) await slowTick();
       if (api) {
         const r = await sendClientNotifications(api);
         if (r.sent || r.failed || r.retried) console.log(JSON.stringify({ at: new Date().toISOString(), notifications: r }));
+      }
+      if (adminApi) {
+        const r = await sendAdminNotifications(adminApi);
+        if (r.sent || r.failed || r.retried) console.log(JSON.stringify({ at: new Date().toISOString(), staffNotifications: r }));
       }
     } catch (error) {
       console.error("worker tick failed", error instanceof Error ? error.message : error);

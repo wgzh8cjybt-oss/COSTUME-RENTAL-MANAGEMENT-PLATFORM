@@ -180,7 +180,7 @@ describe("booking core (SPEC §23)", () => {
     const owner = await makeOwner();
     const { variant } = await makeCostume(owner);
     const err = await expectDomainError(book(await makeCustomer(), pickupBooking(variant())), "SETTINGS_INCOMPLETE");
-    expect((err.details as { missing: string[] }).missing).toContain("rental.dayMode");
+    expect((err.details as { missing: string[] }).missing).toContain("buffers.beforeHours");
   });
 
   it("respects minimum rental days and lead time", async () => {

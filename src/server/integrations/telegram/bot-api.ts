@@ -27,6 +27,8 @@ export type InlineButton =
   | { text: string; web_app: { url: string } };
 
 export type ReplyMarkup = { inline_keyboard: InlineButton[][] };
+/** Persistent keyboard under the input field (admin bot main menu). */
+export type ReplyKeyboard = { keyboard: Array<Array<{ text: string }>>; resize_keyboard: true; is_persistent?: boolean };
 
 export class TelegramBotApi {
   constructor(
@@ -58,10 +60,32 @@ export class TelegramBotApi {
     return body.result;
   }
 
-  sendMessage(chatId: number | bigint | string, text: string, extra: { reply_markup?: ReplyMarkup; disable_notification?: boolean } = {}) {
+  sendMessage(chatId: number | bigint | string, text: string, extra: { reply_markup?: ReplyMarkup | ReplyKeyboard; disable_notification?: boolean } = {}) {
     return this.call<{ message_id: number }>("sendMessage", {
       chat_id: chatId.toString(), text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...extra,
     });
+  }
+
+  editMessageText(chatId: number | bigint, messageId: number, text: string, replyMarkup?: ReplyMarkup) {
+    return this.call<unknown>("editMessageText", {
+      chat_id: chatId.toString(), message_id: messageId, text, parse_mode: "HTML",
+      link_preview_options: { is_disabled: true }, ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+    });
+  }
+
+  deleteMessage(chatId: number | bigint, messageId: number) {
+    return this.call<boolean>("deleteMessage", { chat_id: chatId.toString(), message_id: messageId });
+  }
+
+  getFile(fileId: string) {
+    return this.call<{ file_id: string; file_path?: string; file_size?: number }>("getFile", { file_id: fileId });
+  }
+
+  /** Downloads a file obtained via getFile (bot files are up to 20 MB). */
+  async downloadFile(filePath: string): Promise<Uint8Array> {
+    const res = await this.fetchImpl(`${this.baseUrl}/file/bot${this.token}/${filePath}`, { method: "GET", signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new TelegramApiError("downloadFile", res.status, "download failed");
+    return new Uint8Array(await res.arrayBuffer());
   }
 
   answerCallbackQuery(id: string, text?: string) {
@@ -104,8 +128,9 @@ export type TelegramUpdate = {
     from?: TelegramUser;
     chat: { id: number; type: string };
     text?: string;
-    photo?: unknown;
-    document?: unknown;
+    caption?: string;
+    photo?: Array<{ file_id: string; width: number; height: number; file_size?: number }>;
+    document?: { file_id: string; mime_type?: string; file_size?: number };
     sticker?: unknown;
   };
   callback_query?: {
@@ -118,6 +143,11 @@ export type TelegramUpdate = {
 
 export function clientBotApi(fetchImpl?: Fetch): TelegramBotApi | null {
   const token = process.env.TELEGRAM_CLIENT_BOT_TOKEN;
+  return token ? new TelegramBotApi(token, fetchImpl) : null;
+}
+
+export function adminBotApi(fetchImpl?: Fetch): TelegramBotApi | null {
+  const token = process.env.TELEGRAM_ADMIN_BOT_TOKEN;
   return token ? new TelegramBotApi(token, fetchImpl) : null;
 }
 

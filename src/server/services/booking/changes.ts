@@ -76,7 +76,7 @@ export async function changeBookingDates(actor: Actor, raw: z.input<typeof chang
     const rules = requireBookingRules(settings, booking.deliveryMethod);
     const lines = booking.items.map((i) => ({ variant: { ...i.variant, product: i.product }, quantity: i.units.length }));
     // Lead time only matters when the start moves.
-    const days = validateRentalTerms(lines, period, rules, preHandover ? now : new Date(0));
+    const days = validateRentalTerms(lines, period, rules, preHandover ? now : new Date(0), settings.rental.minRentalHours);
 
     // Deterministic lock order: by current unit id.
     const slots = booking.items

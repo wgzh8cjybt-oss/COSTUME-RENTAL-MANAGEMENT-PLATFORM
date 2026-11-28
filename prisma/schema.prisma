@@ -251,10 +251,19 @@ model Customer {
   supportMessages SupportMessage[]
 }
 
-/// Staff allowlist: only active rows may use the admin bot / owner Mini App.
+/// Staff allowlist: only active rows bound to a Telegram account may use the admin bot.
+/// Staff accounts are created by the owner with a login + password; the first successful login
+/// in the admin bot binds the Telegram account (D-048). The owner is bound from OWNER_TELEGRAM_ID.
 model StaffUser {
   id          String    @id @default(uuid(7)) @db.Uuid
-  telegramId  BigInt    @unique
+  telegramId  BigInt?   @unique
+  login       String?   @unique
+  /// scrypt hash "scrypt$N$r$p$salt$hash" — never the password itself.
+  passwordHash String?
+  passwordSetAt DateTime? @db.Timestamptz(3)
+  failedLoginAttempts Int @default(0)
+  lockedUntil DateTime? @db.Timestamptz(3)
+  lastLoginAt DateTime? @db.Timestamptz(3)
   name        String
   role        StaffRole
   /// Extra permissions granted by the owner on top of the role (e.g. "finance").
@@ -887,6 +896,17 @@ model Job {
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
 
   @@index([status, runAt])
+}
+
+/// Multi-step bot dialogs (e.g. "enter amount", login). One state per bot and chat; expires.
+model BotConversation {
+  bot       String
+  chatId    BigInt
+  state     Json
+  expiresAt DateTime @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@id([bot, chatId])
 }
 
 /// Deduplication of inbound webhooks / external events.

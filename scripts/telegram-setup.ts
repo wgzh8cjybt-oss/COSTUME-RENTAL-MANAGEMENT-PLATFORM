@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { BOT_TEXTS } from "@/bots/client/messages";
-import { clientBotApi } from "@/server/integrations/telegram/bot-api";
+import { adminBotApi, clientBotApi } from "@/server/integrations/telegram/bot-api";
 
 /**
  * One-time client bot setup after deploy (needs a public HTTPS APP_BASE_URL):
@@ -28,7 +28,20 @@ async function main() {
     );
   }
   await api.setChatMenuButton("Каталог", base);
-  console.log("Webhook, commands and menu button are set.");
+  console.log("Client bot: webhook, commands and menu button are set.");
+
+  const admin = adminBotApi();
+  if (admin) {
+    const adminMe = await admin.getMe();
+    await admin.setWebhook(`${base.replace(/\/$/, "")}/api/telegram/admin`, secret);
+    await admin.setMyCommands([
+      { command: "menu", description: "Меню" },
+      { command: "logout", description: "Вийти" },
+    ]);
+    console.log(`Admin bot @${adminMe.username}: webhook and commands are set.`);
+  } else {
+    console.log("TELEGRAM_ADMIN_BOT_TOKEN is not set: admin bot skipped.");
+  }
 }
 
 main().catch((e) => {

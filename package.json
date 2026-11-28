@@ -22,12 +22,13 @@
     "db:test:deploy": "dotenv -v DATABASE_URL=$DATABASE_URL_TEST -- prisma migrate deploy",
     "postinstall": "prisma generate",
     "bot:setup": "tsx scripts/telegram-setup.ts",
-    "bot:poll": "tsx scripts/telegram-client-poll.ts"
+    "bot:poll": "tsx scripts/telegram-poll.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "7.0.9",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
+    "aws4fetch": "1.0.20",
     "luxon": "3.7.2",
     "next": "16.4.6",
     "pg": "8.23.1",

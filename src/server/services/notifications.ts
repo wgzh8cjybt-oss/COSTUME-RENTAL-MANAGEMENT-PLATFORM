@@ -23,6 +23,7 @@ export const Template = {
   HOLD_EXPIRED: "booking.hold_expired",
   PICKUP_DETAILS_CHANGED: "pickup.details_changed",
   RETURN_REMINDER: "return.reminder",
+  SUPPORT_REPLY: "support.reply",
   ADMIN_SUPPORT_MESSAGE: "admin.support_message",
   ADMIN_NEW_BOOKING: "admin.new_booking",
   ADMIN_UNIT_CONFLICT: "admin.unit_conflict",

@@ -55,13 +55,13 @@ describe("security and idempotency (SPEC §23)", () => {
     const staff = await makeStaff();
     const row = await db().staffUser.findUniqueOrThrow({ where: { id: (staff as { staffId: string }).staffId } });
     await db().staffUser.update({ where: { id: row.id }, data: { isActive: false } });
-    await expectDomainError(authenticateStaff(row.telegramId, "admin_bot:/menu"), "FORBIDDEN");
+    await expectDomainError(authenticateStaff(row.telegramId!, "admin_bot:/menu"), "FORBIDDEN");
     const denials = await db().auditLog.findMany({ where: { success: false } });
     expect(denials.map((d) => d.action).sort()).toEqual(["auth.staff_denied", "auth.staff_denied", "booking.status.PREPARING"]);
     expect((await db().booking.findUniqueOrThrow({ where: { id: bookingId } })).status).toBe("RESERVED");
     // An active owner is authenticated.
     const ownerRow = await db().staffUser.findFirstOrThrow({ where: { role: "OWNER" } });
-    expect((await authenticateStaff(ownerRow.telegramId, "admin_bot:/start")).type).toBe("STAFF");
+    expect((await authenticateStaff(ownerRow.telegramId!, "admin_bot:/start")).type).toBe("STAFF");
     // Customers can only cancel their own bookings.
     await expectDomainError(cancelBooking(await makeCustomer(), { bookingId, reason: "not mine" }), "NOT_FOUND");
   });

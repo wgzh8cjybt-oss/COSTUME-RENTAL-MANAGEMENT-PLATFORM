@@ -108,9 +108,13 @@ describe("status machine", () => {
 });
 
 describe("settings", () => {
-  it("never invents financial values: everything starts empty", () => {
+  it("never invents financial values: only owner decisions have defaults", () => {
     const s = settingsSchema.parse({});
-    expect(s.rental.dayMode).toBeNull();
+    expect(s.rental.dayMode).toBe("HOURS_24"); // owner, D-024
+    expect(s.rental.minRentalHours).toBe(24); // owner, D-049
+    expect(s.pickup.weekdays).toEqual([1, 2, 3, 4, 5, 6]); // owner, D-038
+    expect(s.pickup.openTime).toBeNull();
+    expect(s.notifications.returnReminderHours).toEqual([24, 4, 2]); // owner, D-044
     expect(s.buffers.beforeHours).toBeNull();
     expect(s.prepayment).toEqual({ enabled: false, holdMinutes: null });
     expect(s.rental.overduePenalty).toBeNull();
