@@ -1,0 +1,23 @@
+// Preloaded once per `bun test` run (see bunfig.toml): builds a fresh database from the SQL migrations.
+import { SQL } from "bun";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const DB_NAME = "costume_rental_test"; // fixed on purpose: this setup may DROP it, so it must never match a real DB
+const adminUrl = process.env.TEST_DATABASE_ADMIN_URL ?? "postgres://postgres@127.0.0.1:54329/postgres";
+
+const admin = new SQL({ url: adminUrl, max: 1 });
+await admin.unsafe(`DROP DATABASE IF EXISTS ${DB_NAME} WITH (FORCE)`);
+await admin.unsafe(`CREATE DATABASE ${DB_NAME}`);
+await admin.close();
+
+const testUrl = new URL(adminUrl);
+testUrl.pathname = `/${DB_NAME}`;
+process.env.TEST_DATABASE_URL = testUrl.toString();
+
+const migrationsDir = join(import.meta.dir, "..", "..", "prisma", "migrations");
+const db = new SQL({ url: process.env.TEST_DATABASE_URL, max: 1 });
+for (const name of readdirSync(migrationsDir).sort()) {
+  await db.unsafe(readFileSync(join(migrationsDir, name, "migration.sql"), "utf8"));
+}
+await db.close();
