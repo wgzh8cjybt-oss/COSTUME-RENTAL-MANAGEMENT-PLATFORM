@@ -1,0 +1,22 @@
+{
+  "name": "costume-rental-management-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Costume rental management platform (Ukraine): Telegram Mini App, admin Telegram bot, web admin panel on one backend and one PostgreSQL database",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "bun test --timeout 30000",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": ">=22",
+    "typescript": ">=5.6.0"
+  }
+}
