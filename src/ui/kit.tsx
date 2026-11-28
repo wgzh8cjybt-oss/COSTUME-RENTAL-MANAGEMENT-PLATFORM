@@ -1,0 +1,249 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { forwardRef } from "react";
+import { useApp, useTelegramBack } from "@/client/app-context";
+import { useCart } from "@/client/cart";
+import { IconAlert, IconBag, IconGrid, IconInfo, IconList, IconMask } from "./icons";
+
+export function cx(...parts: Array<string | false | null | undefined>) {
+  return parts.filter(Boolean).join(" ");
+}
+
+type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: "primary" | "secondary" | "ghost" | "danger";
+  loading?: boolean;
+  block?: boolean;
+};
+
+export function Button({ variant = "primary", loading, block, className, children, disabled, ...rest }: ButtonProps) {
+  return (
+    <button
+      {...rest}
+      disabled={disabled || loading}
+      className={cx(
+        "inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl px-4 text-[15px] font-semibold transition active:scale-[0.98] disabled:opacity-50",
+        variant === "primary" && "bg-accent text-white shadow-[0_6px_20px_-8px_var(--brand)] hover:bg-accent-strong",
+        variant === "secondary" && "bg-accent-soft text-accent",
+        variant === "ghost" && "text-accent",
+        variant === "danger" && "bg-danger/10 text-danger",
+        block && "w-full",
+        className,
+      )}
+    >
+      {loading && <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}
+      {children}
+    </button>
+  );
+}
+
+export function Card({ className, children }: { className?: string; children: React.ReactNode }) {
+  return <div className={cx("rounded-3xl bg-section p-4", className)}>{children}</div>;
+}
+
+export function Section({ title, children, className }: { title?: string; children: React.ReactNode; className?: string }) {
+  return (
+    <section className={cx("space-y-2", className)}>
+      {title && <h2 className="px-1 text-[13px] font-semibold uppercase tracking-wide text-hint">{title}</h2>}
+      {children}
+    </section>
+  );
+}
+
+export function Chip({ active, children, onClick, disabled }: { active?: boolean; children: React.ReactNode; onClick?: () => void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={cx(
+        "shrink-0 rounded-full px-3.5 py-2 text-sm font-medium transition disabled:opacity-40",
+        active ? "bg-accent text-white" : "bg-section text-fg",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function Badge({ tone = "neutral", children }: { tone?: "neutral" | "ok" | "warn" | "danger" | "accent"; children: React.ReactNode }) {
+  return (
+    <span
+      className={cx(
+        "inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold",
+        tone === "neutral" && "bg-surface text-hint",
+        tone === "ok" && "bg-ok/12 text-ok",
+        tone === "warn" && "bg-warn/12 text-warn",
+        tone === "danger" && "bg-danger/12 text-danger",
+        tone === "accent" && "bg-accent-soft text-accent",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function Skeleton({ className }: { className?: string }) {
+  return <div className={cx("animate-pulse rounded-2xl bg-line", className)} />;
+}
+
+export function EmptyState({ title, text, action }: { title: string; text?: string; action?: React.ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
+      <div className="grid h-16 w-16 place-items-center rounded-3xl bg-accent-soft text-accent">
+        <IconMask className="h-8 w-8" />
+      </div>
+      <p className="text-lg font-semibold">{title}</p>
+      {text && <p className="max-w-xs text-sm text-hint">{text}</p>}
+      {action}
+    </div>
+  );
+}
+
+export function ErrorState({ text, onRetry }: { text?: string; onRetry?: () => void }) {
+  const { t } = useApp();
+  return (
+    <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
+      <div className="grid h-14 w-14 place-items-center rounded-3xl bg-danger/10 text-danger">
+        <IconAlert className="h-7 w-7" />
+      </div>
+      <p className="font-semibold">{t("common.error")}</p>
+      <p className="max-w-xs text-sm text-hint">{text ?? t("common.errorText")}</p>
+      {onRetry && (
+        <Button variant="secondary" onClick={onRetry}>
+          {t("common.retry")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+export function Notice({ tone = "neutral", children }: { tone?: "neutral" | "warn" | "danger" | "ok"; children: React.ReactNode }) {
+  return (
+    <div
+      className={cx(
+        "rounded-2xl px-4 py-3 text-sm",
+        tone === "neutral" && "bg-surface text-hint",
+        tone === "warn" && "bg-warn/10 text-warn",
+        tone === "danger" && "bg-danger/10 text-danger",
+        tone === "ok" && "bg-ok/10 text-ok",
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
+  return (
+    <label className="block space-y-1.5">
+      <span className="px-1 text-sm font-medium text-hint">{label}</span>
+      {children}
+      {error && <span className="block px-1 text-xs text-danger">{error}</span>}
+    </label>
+  );
+}
+
+const inputClass =
+  "w-full rounded-2xl border border-line bg-bg px-4 py-3 text-[16px] text-fg outline-none placeholder:text-hint focus:border-accent";
+
+export const TextInput = forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(function TextInput(props, ref) {
+  return <input ref={ref} {...props} className={cx(inputClass, props.className)} />;
+});
+
+export const TextArea = forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement>>(function TextArea(props, ref) {
+  return <textarea ref={ref} rows={3} {...props} className={cx(inputClass, "resize-none", props.className)} />;
+});
+
+export function Stepper({ value, onChange, min = 0, max = 20 }: { value: number; onChange: (v: number) => void; min?: number; max?: number }) {
+  return (
+    <div className="inline-flex items-center rounded-2xl bg-surface">
+      <button type="button" className="h-9 w-9 text-lg font-semibold text-accent disabled:opacity-30" disabled={value <= min} onClick={() => onChange(value - 1)} aria-label="−">
+        −
+      </button>
+      <span className="w-6 text-center text-sm font-semibold tabular-nums">{value}</span>
+      <button type="button" className="h-9 w-9 text-lg font-semibold text-accent disabled:opacity-30" disabled={value >= max} onClick={() => onChange(value + 1)} aria-label="+">
+        +
+      </button>
+    </div>
+  );
+}
+
+export function Row({ label, value, strong }: { label: React.ReactNode; value: React.ReactNode; strong?: boolean }) {
+  return (
+    <div className={cx("flex items-baseline justify-between gap-3 py-1.5", strong && "text-[17px] font-bold")}>
+      <span className={strong ? "" : "text-hint"}>{label}</span>
+      <span className="text-right tabular-nums">{value}</span>
+    </div>
+  );
+}
+
+/** Sticky bottom action area, kept above the tab bar. */
+export function BottomBar({ children, aboveTabs = true }: { children: React.ReactNode; aboveTabs?: boolean }) {
+  return (
+    <div
+      style={{ bottom: aboveTabs ? "var(--tabbar-h)" : 0 }}
+      className={cx("sticky z-20 -mx-4 mt-4 border-t border-line bg-bg/95 px-4 pt-3 pb-3 backdrop-blur", !aboveTabs && "pb-safe")}
+    >
+      {children}
+    </div>
+  );
+}
+
+const TABS = [
+  { href: "/", key: "nav.catalog", icon: IconGrid },
+  { href: "/cart", key: "nav.cart", icon: IconBag },
+  { href: "/rentals", key: "nav.rentals", icon: IconList },
+  { href: "/terms", key: "nav.terms", icon: IconInfo },
+] as const;
+
+export function TabBar() {
+  const pathname = usePathname();
+  const { t } = useApp();
+  const { count } = useCart();
+  return (
+    <nav style={{ height: "var(--tabbar-h)" }} className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/95 backdrop-blur">
+      <ul className="mx-auto grid max-w-xl grid-cols-4 pt-1.5">
+        {TABS.map(({ href, key, icon: Icon }) => {
+          const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
+          return (
+            <li key={href}>
+              <Link href={href} className={cx("relative flex flex-col items-center gap-0.5 py-1 text-[11px] font-medium", active ? "text-accent" : "text-hint")}>
+                <Icon className="h-6 w-6" />
+                {t(key)}
+                {href === "/cart" && count > 0 && (
+                  <span className="absolute right-[calc(50%-22px)] top-0 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-bold text-white">
+                    {count}
+                  </span>
+                )}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+/** Screen shell: title, optional back (Telegram BackButton inside Telegram), tab bar. */
+export function Screen({ title, back, children, tabs = true }: { title?: string; back?: boolean; children: React.ReactNode; tabs?: boolean }) {
+  const { inTelegram } = useApp();
+  useTelegramBack(Boolean(back));
+  return (
+    <div className={cx("mx-auto min-h-dvh max-w-xl bg-surface px-4 pt-4", tabs ? "pb-28" : "pb-6")}>
+      {title && (
+        <header className="mb-4 flex items-center gap-2">
+          {back && !inTelegram && (
+            <button type="button" onClick={() => history.back()} className="-ml-2 rounded-full p-2 text-accent" aria-label="Back">
+              <span aria-hidden="true">‹</span>
+            </button>
+          )}
+          <h1 className="text-[22px] font-bold leading-tight">{title}</h1>
+        </header>
+      )}
+      {children}
+      {tabs && <TabBar />}
+    </div>
+  );
+}

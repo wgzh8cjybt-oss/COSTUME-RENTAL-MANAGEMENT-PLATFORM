@@ -5,6 +5,8 @@ import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
 import { audit } from "./audit";
 import { lockBooking } from "./ledger";
+import { notifyCustomer, Template } from "./notifications";
+import { randomUUID } from "node:crypto";
 import { parseInput } from "@/server/validation";
 
 /**
@@ -58,5 +60,37 @@ export async function addWaybill(actor: Actor, raw: z.input<typeof addWaybillInp
       direction: input.direction, number: input.number,
     });
     return { waybillId: waybill.id, created: true };
+  });
+}
+
+export const updatePickupDetailsInput = z.object({
+  bookingId: z.uuid(),
+  address: z.string().trim().min(3).max(300),
+  instructions: z.string().trim().max(1000).nullable().optional(),
+});
+
+/** The pickup address changes from time to time (D-038): staff updates it in a booking and the customer is notified. */
+export async function updatePickupDetails(actor: Actor, raw: z.input<typeof updatePickupDetailsInput>) {
+  const input = parseInput(updatePickupDetailsInput, raw);
+  await authorize(actor, Permission.BOOKINGS_MANAGE, "delivery.pickup_update");
+  return withTransaction(async (tx) => {
+    const booking = await lockBooking(tx, input.bookingId);
+    const delivery = await tx.delivery.findUnique({ where: { bookingId: input.bookingId } });
+    if (!delivery) throw new DomainError("NOT_FOUND", "Delivery not found");
+    if (delivery.method !== "PICKUP") throw new DomainError("NOT_ALLOWED_FOR_METHOD", "Not a pickup booking");
+    await tx.delivery.update({
+      where: { bookingId: input.bookingId },
+      data: {
+        pickupAddress: input.address,
+        ...(input.instructions !== undefined ? { pickupInstructions: input.instructions } : {}),
+      },
+    });
+    await audit(tx, actor, "delivery.pickup_update", { type: "Booking", id: input.bookingId }, {
+      from: delivery.pickupAddress, to: input.address,
+    });
+    await notifyCustomer(tx, {
+      customerId: booking.customerId, bookingId: booking.id, template: Template.PICKUP_DETAILS_CHANGED, eventKey: randomUUID(),
+      payload: { number: booking.number, address: input.address },
+    });
   });
 }

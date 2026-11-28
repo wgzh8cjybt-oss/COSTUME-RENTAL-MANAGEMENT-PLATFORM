@@ -42,7 +42,10 @@ export const TEST_SETTINGS: SettingsPatch = {
   rental: { dayMode: "HOURS_24" },
   buffers: { beforeHours: 12, afterHours: 24 },
   novaPoshta: { enabled: true, outboundTransitDays: 1, returnTransitDays: 1 },
-  pickup: { enabled: true, address: "Kyiv, test address 1" },
+  pickup: {
+    enabled: true, address: "Kyiv, test address 1",
+    weekdays: [1, 2, 3, 4, 5, 6, 7], openTime: "00:00", closeTime: "23:59", slotMinutes: 60,
+  },
 };
 
 export async function configure(owner: Actor, extra: SettingsPatch = {}) {

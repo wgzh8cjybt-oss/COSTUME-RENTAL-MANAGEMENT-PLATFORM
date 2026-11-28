@@ -21,6 +21,7 @@ export const Template = {
   DEPOSIT_REFUNDED: "deposit.refunded",
   OVERDUE: "booking.overdue",
   HOLD_EXPIRED: "booking.hold_expired",
+  PICKUP_DETAILS_CHANGED: "pickup.details_changed",
   ADMIN_NEW_BOOKING: "admin.new_booking",
   ADMIN_UNIT_CONFLICT: "admin.unit_conflict",
   ADMIN_BOOKING_CANCELLED: "admin.booking_cancelled",

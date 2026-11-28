@@ -226,3 +226,33 @@ export async function findBookingAllocationsInWindow(
       AND a.period && ${rangeSql(occ)}
     ORDER BY lower(a.period)`;
 }
+
+/**
+ * Free units per Kyiv calendar day for a variant (date-picker preview). A day counts as free
+ * when some eligible unit has no occupancy during the whole day; buffers of the new rental are
+ * checked later by the exact availability check.
+ */
+export async function dailyFreeUnits(
+  db: Db,
+  input: { variantId: string; isInflatable: boolean; from: string; to: string },
+): Promise<Array<{ date: string; free: number }>> {
+  const rows = await db.$queryRaw<Array<{ date: string; free: number }>>`
+    WITH days AS (
+      SELECT gs::date AS day,
+             (gs::date::timestamp AT TIME ZONE 'Europe/Kyiv') AS s,
+             ((gs::date + 1)::timestamp AT TIME ZONE 'Europe/Kyiv') AS e
+      FROM generate_series(${input.from}::date, ${input.to}::date, interval '1 day') gs)
+    SELECT to_char(days.day, 'YYYY-MM-DD') AS date, COUNT(u.id)::int AS free
+    FROM days
+    LEFT JOIN "CostumeUnit" u
+      ON u."variantId" = ${input.variantId}::uuid
+     AND u.state <> 'RETIRED'
+     AND NOT (u.state IN ('CLEANING', 'REPAIR', 'DAMAGED') AND (u."readyAt" IS NULL OR u."readyAt" > days.s))
+     AND (${input.isInflatable}::boolean = false OR u."techStatus" = 'OK')
+     AND NOT EXISTS (
+       SELECT 1 FROM "UnitAllocation" a
+       WHERE a."unitId" = u.id AND a.active AND a.period && tstzrange(days.s, days.e, '[)'))
+    GROUP BY days.day
+    ORDER BY days.day`;
+  return rows;
+}

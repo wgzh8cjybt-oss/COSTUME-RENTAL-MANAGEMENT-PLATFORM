@@ -14,7 +14,10 @@ export type DomainErrorCode =
   | "AMOUNT_EXCEEDS_BALANCE"
   | "NOT_ALLOWED_FOR_METHOD"
   | "WAYBILL_REQUIRED"
-  | "INSPECTION_INCOMPLETE";
+  | "INSPECTION_INCOMPLETE"
+  | "UNAUTHENTICATED"
+  | "NOT_CONFIGURED"
+  | "RATE_LIMITED";
 
 export class DomainError extends Error {
   constructor(

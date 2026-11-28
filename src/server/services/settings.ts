@@ -14,6 +14,7 @@ import { audit } from "./audit";
  * SETTINGS_INCOMPLETE until the required rules are set.
  */
 const localizedText = z.object({ uk: z.string().min(1), ru: z.string().min(1).optional() });
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "HH:mm");
 
 /**
  * How billable rental days are counted (SPEC §10):
@@ -60,13 +61,26 @@ export const settingsSchema = z.object({
       returnTransitDays: z.int().min(0).max(30).nullable().default(null),
     })
     .prefault({}),
+  /**
+   * Pickup point. The address changes from time to time (owner, stage 3): it is edited here and
+   * copied into each booking; staff can change it in a specific booking (D-038).
+   */
   pickup: z
     .object({
       enabled: z.boolean().default(false),
       address: z.string().min(1).nullable().default(null),
       instructions: z.string().min(1).nullable().default(null),
+      /** ISO weekdays when handover/return is possible: 1 = Mon … 7 = Sun (owner: Mon–Sat, D-038). */
+      weekdays: z.array(z.int().min(1).max(7)).default([]),
+      openTime: hhmm.nullable().default(null),
+      closeTime: hhmm.nullable().default(null),
+      slotMinutes: z.int().min(5).max(24 * 60).nullable().default(null),
     })
-    .prefault({}),
+    .prefault({})
+    .refine((p) => !p.openTime || !p.closeTime || p.openTime < p.closeTime, {
+      message: "openTime must be before closeTime",
+      path: ["closeTime"],
+    }),
   /** Unpaid hold policy (SPEC §7). Off by default; the term is never invented (D-007). */
   prepayment: z
     .object({
@@ -130,6 +144,10 @@ export function requireBookingRules(settings: BusinessSettings, method: Delivery
   if (method === "PICKUP") {
     if (!settings.pickup.enabled) missing.push("pickup.enabled");
     if (settings.pickup.address === null) missing.push("pickup.address");
+    if (settings.pickup.weekdays.length === 0) missing.push("pickup.weekdays");
+    if (settings.pickup.openTime === null) missing.push("pickup.openTime");
+    if (settings.pickup.closeTime === null) missing.push("pickup.closeTime");
+    if (settings.pickup.slotMinutes === null) missing.push("pickup.slotMinutes");
   } else {
     if (!settings.novaPoshta.enabled) missing.push("novaPoshta.enabled");
     if (settings.novaPoshta.outboundTransitDays === null) missing.push("novaPoshta.outboundTransitDays");

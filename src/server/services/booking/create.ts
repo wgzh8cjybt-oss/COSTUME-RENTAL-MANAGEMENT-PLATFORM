@@ -22,7 +22,8 @@ import { audit } from "../audit";
 import { postEntry, refreshMoneyStatus } from "../ledger";
 import { notifyCustomer, notifyStaff, Template } from "../notifications";
 import { billableDays, buildQuote, resolveUnitPrice, type RentalPeriod } from "../pricing";
-import { getSettings, requireBookingRules, type BookingRules } from "../settings";
+import { isPickupSlot } from "../pickup-schedule";
+import { getSettings, requireBookingRules, type BookingRules, type BusinessSettings } from "../settings";
 import { nextBookingNumber } from "./number";
 import { shiftPeriod } from "./period";
 import { parseInput } from "@/server/validation";
@@ -150,13 +151,28 @@ export function validateRentalTerms(lines: BookingLine[], period: RentalPeriod, 
   return days;
 }
 
+/** Customers must pick handover / return times from the owner's slots (D-038). Staff may arrange exceptions. */
+export function assertPickupSlots(settings: BusinessSettings, period: RentalPeriod): void {
+  if (period.method !== "PICKUP") return;
+  const bad = [
+    !isPickupSlot(settings.pickup, period.pickupAt) && "pickupAt",
+    !isPickupSlot(settings.pickup, period.returnAt) && "returnAt",
+  ].filter(Boolean) as string[];
+  if (bad.length) {
+    throw new DomainError("VALIDATION", "Choose a time from the pickup schedule",
+      bad.map((path) => ({ path, message: "PICKUP_SLOT_INVALID", code: "custom" })));
+  }
+}
+
 export type UnavailableLine = { variantId: string; productId: string; requested: number; available: number };
 
 export type Alternatives = {
   /** Other sizes of the same costume that are free for the requested period. */
-  otherVariants: Array<{ forVariantId: string; variantId: string; sizeLabel: string; available: number }>;
+  otherVariants: Array<{ forVariantId: string; variantId: string; sizeLabel: string; available: number; dayPrice: number; deposit: number }>;
   /** Nearby periods of the same length when the whole order is free. */
   otherDates: Array<{ startDate: string; endDate: string; shiftDays: number }>;
+  /** Similar costumes: same category, free for the requested period (D-036). */
+  otherProducts: Array<{ forVariantId: string; productId: string; slug: string; name: unknown; variantId: string; sizeLabel: string }>;
 };
 
 /** Read-only availability check for the UI (no locks; the final check happens on booking). */
@@ -170,13 +186,26 @@ export async function checkAvailability(raw: {
 }, opts: { now?: Date } = {}) {
   const db = getPrisma();
   const period = buildPeriod(raw);
-  const rules = requireBookingRules(await getSettings(db), raw.deliveryMethod);
+  const settings = await getSettings(db);
+  const rules = requireBookingRules(settings, raw.deliveryMethod);
   const lines = await loadLines(db, parseInput(bookingLinesSchema, raw.items), { publishedOnly: true });
   const days = validateRentalTerms(lines, period, rules, opts.now ?? new Date());
+  assertPickupSlots(settings, period);
   const result = await countLines(db, lines, period, rules);
   const unavailable = result.filter((l) => l.available < l.requested);
+  // Estimate with card prices; the final price uses the units actually assigned (D-020).
+  const estimate = buildQuote({
+    days,
+    units: lines.flatMap((l) =>
+      Array.from({ length: l.quantity }, () =>
+        resolveUnitPrice(l.variant.product, l.variant, { dayPriceOverride: null, depositOverride: null })),
+    ),
+    rental: settings.rental,
+    deliveryAmount: raw.deliveryMethod === "PICKUP" ? 0 : null,
+  });
   return {
     billableDays: days,
+    estimate,
     lines: result,
     available: unavailable.length === 0,
     alternatives: unavailable.length ? await suggestAlternatives(db, lines, unavailable, period, rules, opts.now ?? new Date()) : null,
@@ -213,7 +242,12 @@ export async function suggestAlternatives(
     const occ = computeOccupancy(period, rules, line.variant.product);
     for (const s of siblings) {
       const available = await countAvailableUnits(db, { variantId: s.id, occ, isInflatable: line.variant.product.isInflatable });
-      if (available >= u.requested) otherVariants.push({ forVariantId: u.variantId, variantId: s.id, sizeLabel: s.sizeLabel, available });
+      if (available >= u.requested) {
+        otherVariants.push({
+          forVariantId: u.variantId, variantId: s.id, sizeLabel: s.sizeLabel, available,
+          dayPrice: s.dayPrice ?? line.variant.product.dayPrice, deposit: s.deposit ?? line.variant.product.deposit,
+        });
+      }
     }
   }
   const otherDates: Alternatives["otherDates"] = [];
@@ -226,8 +260,34 @@ export async function suggestAlternatives(
       otherDates.push({ startDate: p.startDate, endDate: p.endDate, shiftDays: shift });
     }
   }
-  // TODO(stage 3): "similar costumes" from the same category once the catalog UI defines similarity.
-  return { otherVariants, otherDates };
+  const otherProducts: Alternatives["otherProducts"] = [];
+  const excluded = new Set(lines.map((l) => l.variant.productId));
+  for (const u of unavailable) {
+    const line = lines.find((l) => l.variant.id === u.variantId)!;
+    if (!line.variant.product.categoryId) continue;
+    const candidates = await db.product.findMany({
+      where: {
+        categoryId: line.variant.product.categoryId, status: "PUBLISHED", kind: line.variant.product.kind,
+        id: { notIn: [...excluded] },
+      },
+      include: { variants: { where: { isActive: true }, orderBy: { sortOrder: "asc" } } },
+      orderBy: [{ isRecommended: "desc" }, { createdAt: "asc" }],
+      take: 12,
+    });
+    for (const p of candidates) {
+      if (otherProducts.length >= 4) break;
+      const occ = computeOccupancy(period, rules, p);
+      for (const v of p.variants) {
+        const available = await countAvailableUnits(db, { variantId: v.id, occ, isInflatable: p.isInflatable });
+        if (available >= u.requested && !isTooSoon(period, rules, p, now)) {
+          otherProducts.push({ forVariantId: u.variantId, productId: p.id, slug: p.slug, name: p.name, variantId: v.id, sizeLabel: v.sizeLabel });
+          excluded.add(p.id);
+          break;
+        }
+      }
+    }
+  }
+  return { otherVariants, otherDates, otherProducts };
 }
 
 export type CreateBookingResult = { bookingId: string; number: string; replayed: boolean };
@@ -264,6 +324,7 @@ export async function createBooking(
   const period = buildPeriod(input);
   const lines = await loadLines(db, input.items, { publishedOnly: actor.type === "CUSTOMER" });
   const days = validateRentalTerms(lines, period, rules, now);
+  if (actor.type === "CUSTOMER") assertPickupSlots(settings, period);
 
   try {
     return await withTransaction(async (tx) => {
@@ -387,6 +448,10 @@ export async function createBooking(
       }
       await refreshMoneyStatus(tx, booking.id);
 
+      if (actor.type === "CUSTOMER") {
+        // Remember the phone to prefill the next checkout (needed for the rental anyway).
+        await tx.customer.update({ where: { id: customerId }, data: { phone: input.contactPhone } });
+      }
       await audit(tx, actor, "booking.create", { type: "Booking", id: booking.id }, { number, totalDue: quote.totalDue });
       const payload = {
         number, startDate: period.startDate, endDate: period.endDate, deliveryMethod: input.deliveryMethod,

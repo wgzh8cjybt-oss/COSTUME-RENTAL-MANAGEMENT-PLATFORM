@@ -23,6 +23,7 @@
     "postinstall": "prisma generate"
   },
   "dependencies": {
+    "@hookform/resolvers": "7.0.9",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "luxon": "3.7.2",
@@ -30,11 +31,13 @@
     "pg": "8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "react-hook-form": "7.92.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@eslint/eslintrc": "3.3.7",
     "@tailwindcss/postcss": "4.3.5",
+    "@telegram-apps/init-data-node": "2.0.10",
     "@types/luxon": "3.7.6",
     "@types/node": "22.20.7",
     "@types/pg": "8.23.1",
