@@ -15,7 +15,7 @@ type ProductCard = {
 };
 
 export function CatalogScreen() {
-  const { t, locale } = useApp();
+  const { t, locale, settings } = useApp();
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
   const [category, setCategory] = useState<string | null>(null);
@@ -40,7 +40,7 @@ export function CatalogScreen() {
   return (
     <Screen>
       <div className="mb-4 rounded-[28px] bg-gradient-to-br from-[#7c3aed] to-[#a855f7] p-5 text-white shadow-[0_16px_40px_-20px_#7c3aed]">
-        <p className="text-sm opacity-90">{t("app.title")}</p>
+        <p className="text-sm opacity-90">{settings?.brand ?? t("app.title")}</p>
         <h1 className="mt-1 text-[24px] font-bold leading-tight">{t("catalog.hello")}</h1>
         <div className="relative mt-4">
           <IconSearch className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-[#6f6a80]" />

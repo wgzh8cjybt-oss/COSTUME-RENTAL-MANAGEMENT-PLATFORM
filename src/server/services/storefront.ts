@@ -184,6 +184,7 @@ export async function getPublicSettings(locale: Locale = "uk") {
     }
   };
   return {
+    brand: s.brand.name,
     currency: "UAH",
     timeZone: "Europe/Kyiv",
     rental: { dayMode: s.rental.dayMode, durationDiscounts: s.rental.durationDiscounts },

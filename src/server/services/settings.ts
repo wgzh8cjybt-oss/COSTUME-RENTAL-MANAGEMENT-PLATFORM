@@ -81,8 +81,8 @@ export const settingsSchema = z.object({
       message: "openTime must be before closeTime",
       path: ["closeTime"],
     }),
-  /** Brand shown in bot messages. "Costume Rental" is the owner's temporary name (D-043). */
-  brand: z.object({ name: z.string().trim().min(1).max(60).default("Costume Rental") }).prefault({}),
+  /** Brand shown in the bots and the Mini App — chosen by the owner (D-043), editable here. */
+  brand: z.object({ name: z.string().trim().min(1).max(60).default("Агентство «Святкове сяйво»") }).prefault({}),
   /**
    * Customer notifications. Return reminders: the owner picks any of 24 / 12 / 8 / 4 hours before
    * the return deadline (stage 6A); none selected = no reminders.

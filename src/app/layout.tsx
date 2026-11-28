@@ -4,8 +4,8 @@ import { AppProviders } from "@/client/app-context";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Прокат костюмів",
-  description: "Оренда костюмів у Telegram",
+  title: "Святкове сяйво — прокат костюмів",
+  description: "Агентство «Святкове сяйво»: оренда костюмів у Telegram",
 };
 
 export const viewport: Viewport = {

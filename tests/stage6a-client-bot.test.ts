@@ -66,7 +66,7 @@ describe("client bot updates (stage 6A)", () => {
     delete process.env.APP_BASE_URL;
     await processClientUpdate(textUpdate("/start"), tg.api);
     let msg = tg.messages()[0]!.body;
-    expect(String(msg.text)).toContain("Costume Rental");
+    expect(String(msg.text)).toContain("Агентство «Святкове сяйво»");
     expect(String(msg.text)).toContain("підключаємо");
     expect(JSON.stringify(msg.reply_markup)).not.toContain("web_app");
     const customer = await db().customer.findUniqueOrThrow({ where: { telegramId: 900100200n } });
@@ -75,7 +75,7 @@ describe("client bot updates (stage 6A)", () => {
     process.env.APP_BASE_URL = "https://miniapp.example.test";
     await processClientUpdate(textUpdate("/start", {}, user({ language_code: "ru", id: 900100201 })), tg.api);
     msg = tg.messages()[1]!.body;
-    expect(String(msg.text)).toContain("Добро пожаловать");
+    expect(String(msg.text)).toContain("Здравствуйте! Это");
     expect(JSON.stringify(msg.reply_markup)).toContain("https://miniapp.example.test/");
   });
 

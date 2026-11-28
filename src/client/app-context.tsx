@@ -8,6 +8,7 @@ import { getWebApp } from "./telegram";
 import { useFetch } from "./use-fetch";
 
 export type PublicSettings = {
+  brand: string;
   rental: { dayMode: string | null; durationDiscounts: Array<{ minDays: number; percent: number }> };
   prepayment: { enabled: boolean; holdMinutes: number | null };
   pickup: {
@@ -56,6 +57,10 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
+
+  useEffect(() => {
+    if (settings?.brand) document.title = settings.brand;
+  }, [settings?.brand]);
 
   const value = useMemo<AppApi>(
     () => ({ locale, t: (k) => translate(locale, k), inTelegram, settings, settingsError, reloadSettings: loadSettings }),
