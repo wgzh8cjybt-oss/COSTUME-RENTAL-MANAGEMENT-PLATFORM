@@ -1,7 +1,8 @@
 // Preloaded once per `bun test` run (see bunfig.toml): builds a fresh database from the SQL migrations.
 import { SQL } from "bun";
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const DB_NAME = "costume_rental_test"; // fixed on purpose: this setup may DROP it, so it must never match a real DB
 const adminUrl = process.env.TEST_DATABASE_ADMIN_URL ?? "postgres://postgres@127.0.0.1:54329/postgres";
@@ -15,7 +16,7 @@ const testUrl = new URL(adminUrl);
 testUrl.pathname = `/${DB_NAME}`;
 process.env.TEST_DATABASE_URL = testUrl.toString();
 
-const migrationsDir = join(import.meta.dir, "..", "..", "prisma", "migrations");
+const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "prisma", "migrations");
 const db = new SQL({ url: process.env.TEST_DATABASE_URL, max: 1 });
 for (const name of readdirSync(migrationsDir).sort()) {
   await db.unsafe(readFileSync(join(migrationsDir, name, "migration.sql"), "utf8"));
