@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "../helpers/test-api";
 import { resetDb, testDb } from "../helpers/db";
-import { isSqlState, SqlState } from "../../src/server/db/types";
+import { isRetryableTxError, isSqlState, SqlState, type Queryable } from "../../src/server/db/types";
 
 const db = testDb();
 
@@ -66,17 +66,85 @@ describe("unit_occupancies exclusion constraint", () => {
     expect(row!.n).toBe(2);
   });
 
-  it("lets exactly one of many concurrent inserts win the same window", async () => {
+  const describeFailures = (attempts: PromiseSettledResult<unknown>[], ...allowed: string[]) =>
+    attempts
+      .filter((a): a is PromiseRejectedResult => a.status === "rejected" && !isSqlState(a.reason, ...allowed))
+      .map((a) => `${(a.reason as { sqlState?: string })?.sqlState ?? "no-sqlstate"}: ${String((a.reason as Error)?.message).slice(0, 120)}`);
+
+  // Open every pooled connection first, so the inserts really start at the same moment.
+  const warmUpPool = () => Promise.all(Array.from({ length: 12 }, () => db.query("SELECT pg_sleep(0.05)")));
+
+  it("raw concurrent inserts of the same window: exactly one wins, the rest are refused (exclusion violation or deadlock)", async () => {
     const [unit] = await seedUnits(1);
+    await warmUpPool();
     const attempts = await Promise.allSettled(
       Array.from({ length: 25 }, () => block(unit!, "2026-12-10T00:00:00Z", "2026-12-15T00:00:00Z")),
     );
+    // PostgreSQL may resolve interleaved conflicting inserts as "deadlock detected" (40P01) instead of an exclusion
+    // violation (23P01). Both refuse the booking, and the booking transaction retries on both. Anything else is a bug.
     const won = attempts.filter((a) => a.status === "fulfilled").length;
-    const lost = attempts.filter(
-      (a) => a.status === "rejected" && isSqlState(a.reason, SqlState.exclusionViolation),
+    const refused = attempts.filter(
+      (a) => a.status === "rejected" && isSqlState(a.reason, SqlState.exclusionViolation, SqlState.deadlockDetected),
     ).length;
-    expect(won).toBe(1);
-    expect(lost).toBe(24);
+    const otherErrors = describeFailures(attempts, SqlState.exclusionViolation, SqlState.deadlockDetected);
+    expect({ won, refused, otherErrors }).toEqual({ won: 1, refused: 24, otherErrors: [] });
+    const [active] = await db.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM unit_occupancies WHERE unit_id = $1 AND released_at IS NULL",
+      [unit],
+    );
+    expect(active!.n).toBe(1);
+  });
+
+  it("with the product row locked first (as the booking transaction does), concurrent bookings queue up: one wins, every loser gets a clean exclusion violation", async () => {
+    const [unit] = await seedUnits(1);
+    const [row] = await db.query<{ product_id: string }>("SELECT product_id FROM costume_units WHERE id = $1", [unit]);
+    await warmUpPool();
+    const attempts = await Promise.allSettled(
+      Array.from({ length: 25 }, () =>
+        db.transaction(async (tx) => {
+          await tx.query("SELECT id FROM products WHERE id = $1 FOR NO KEY UPDATE", [row!.product_id]);
+          return tx.query(
+            "INSERT INTO unit_occupancies (unit_id, kind, block_start, block_end) VALUES ($1, 'MANUAL_BLOCK', $2, $3) RETURNING id",
+            [unit, "2026-12-10T00:00:00Z", "2026-12-15T00:00:00Z"],
+          );
+        }),
+      ),
+    );
+    const won = attempts.filter((a) => a.status === "fulfilled").length;
+    const lost = attempts.filter((a) => a.status === "rejected" && isSqlState(a.reason, SqlState.exclusionViolation)).length;
+    expect({ won, lost, otherErrors: describeFailures(attempts, SqlState.exclusionViolation) }).toEqual({ won: 1, lost: 24, otherErrors: [] });
+  });
+
+  it("interleaved conflicting inserts can end in a deadlock (40P01): one transaction is refused, it is classified as retryable, and nothing overlaps", async () => {
+    const [unit] = await seedUnits(1);
+    const insert = (tx: Queryable, from: string, to: string) =>
+      tx.query("INSERT INTO unit_occupancies (unit_id, kind, block_start, block_end) VALUES ($1, 'MANUAL_BLOCK', $2, $3)", [unit, from, to]);
+    let firstInsertDone!: () => void;
+    const firstInsert = new Promise<void>((resolve) => (firstInsertDone = resolve));
+
+    // T1 holds [10,12). T2 wants [11,14): it overlaps T1's row, so T2 waits for T1.
+    // Then T1 wants [13,15): it overlaps T2's pending row, so T1 waits for T2. Neither can continue: a deadlock.
+    const t1 = db.transaction(async (tx) => {
+      await insert(tx, "2026-12-10T00:00:00Z", "2026-12-12T00:00:00Z");
+      firstInsertDone();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await insert(tx, "2026-12-13T00:00:00Z", "2026-12-15T00:00:00Z");
+    });
+    const t2 = firstInsert.then(() => db.transaction((tx) => insert(tx, "2026-12-11T00:00:00Z", "2026-12-14T00:00:00Z")));
+
+    const results = await Promise.allSettled([t1, t2]);
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(isSqlState(rejected[0]!.reason, SqlState.deadlockDetected)).toBe(true);
+    expect(isRetryableTxError(rejected[0]!.reason)).toBe(true);
+
+    const [overlaps] = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM unit_occupancies a JOIN unit_occupancies b
+         ON a.id < b.id AND a.unit_id = b.unit_id
+        AND tstzrange(a.block_start, a.block_end, '[)') && tstzrange(b.block_start, b.block_end, '[)')`,
+    );
+    expect(overlaps!.n).toBe(0);
   });
 
   it("requires a rental item for RENTAL occupancies and forbids one for other kinds", async () => {

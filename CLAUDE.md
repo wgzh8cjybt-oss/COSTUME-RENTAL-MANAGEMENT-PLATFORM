@@ -41,6 +41,10 @@ view (data model, decisions, risks) is in `docs/ARCHITECTURE.md`.
 - Booking transaction (to build): lock product rows in id order (FOR NO KEY UPDATE) -> idempotency check -> pick free
   units -> price -> insert rental, items, occupancies, history, outbox. The constraint is the backstop; retry on
   23P01 / 40001 / 40P01.
+- Interleaved conflicting inserts into `unit_occupancies` can be resolved by PostgreSQL as "deadlock detected"
+  (40P01, after deadlock_timeout) instead of an exclusion violation (23P01). The invariant holds either way, but the
+  booking transaction MUST lock the product row first: competing bookings then queue and lose with a clean 23P01
+  (proved in `schema.test.ts`). The test database sets deadlock_timeout = 50ms.
 - Outbox: `notifications` rows are written in the same transaction as the change, unique on (channel, dedupe_key).
 - Booking, payment and deposit statuses are independent columns. Deposit is never revenue.
 
@@ -48,9 +52,11 @@ view (data model, decisions, risks) is in `docs/ARCHITECTURE.md`.
 - Done: schema parts 1-2 plus audit_log and telegram_updates (catalog, units, customers, rentals, occupancies,
   history, outbox, deliveries); Telegram foundation (Bot API client, webhook with dedupe and retry, Mini App initData
   check); client bot handlers (/start, /help, /rentals, /terms, rental details with ownership check, blocked-bot
-  tracking). 47 unit and integration tests pass (`bun test`).
-- In progress: client bot runtime: notifications worker (outbox -> Telegram), long-polling runner, config, set-webhook
-  script. Not verified against the real Telegram yet: the sandbox cannot reach api.telegram.org.
+  tracking); client bot runtime (notification worker with retries, backoff and pause on 429/401, long polling,
+  webhook server with /healthz, `bun run bot:client`, `bun run bot:client:webhook`). 83 tests pass (`bun test`),
+  including the runner started as a separate process against a fake Bot API (`tests/e2e`).
+- Not verified against the real Telegram: the sandbox cannot reach api.telegram.org. The owner runs the bot once with
+  the real token in `.env` and reports what happens.
 - Next: admin product creation service (the owner must be able to add new products from the admin bot and the web
   admin), schema part 3 (payments, deposits, inspections, cleaning/repair), booking core (availability, atomic
   reservation, pricing), then web admin, admin bot, Nova Poshta, production setup (VPS + HTTPS domain, backups).

@@ -10,7 +10,9 @@
   },
   "scripts": {
     "test": "bun test --timeout 30000",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "bot:client": "bun run scripts/run-client-bot.ts",
+    "bot:client:webhook": "bun run scripts/set-webhook.ts"
   },
   "dependencies": {
     "zod": "^3.25.76"

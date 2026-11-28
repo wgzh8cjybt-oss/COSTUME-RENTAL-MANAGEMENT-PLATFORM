@@ -5,15 +5,14 @@ import { setBotBlocked, upsertTelegramUser } from "../services/users";
 import type { TelegramApi } from "./bot-api";
 import { formatDate, formatUah } from "./format";
 import {
-  DEFAULT_TEMPLATES,
   DELIVERY_LABELS,
   DEPOSIT_STATUS_LABELS,
   PAYMENT_STATUS_LABELS,
   RENTAL_STATUS_LABELS,
   formatItemLines,
-  renderTemplate,
   type TemplateVars,
 } from "./messages.uk";
+import { loadClientTemplates, renderText, type Templates } from "./templates";
 import type { InlineKeyboard, TgCallbackQuery, TgChatMemberUpdated, TgMessage, TgUpdate } from "./types";
 
 export interface ClientBotDeps {
@@ -31,17 +30,9 @@ const TELEGRAM_TEXT_LIMIT = 4000;
 export function createClientBot(deps: ClientBotDeps): (update: TgUpdate) => Promise<void> {
   const { db, api, miniAppUrl } = deps;
 
-  async function loadTemplates(): Promise<Record<string, string>> {
-    const overrides = await getSetting(db, "client_messages");
-    if (overrides && typeof overrides === "object" && !Array.isArray(overrides)) {
-      const strings = Object.entries(overrides).filter((entry): entry is [string, string] => typeof entry[1] === "string");
-      return { ...DEFAULT_TEMPLATES, ...Object.fromEntries(strings) };
-    }
-    return DEFAULT_TEMPLATES;
-  }
+  const loadTemplates = () => loadClientTemplates(db);
 
-  const text = (templates: Record<string, string>, key: string, vars: TemplateVars = {}) =>
-    renderTemplate(templates[key] ?? DEFAULT_TEMPLATES[key] ?? "", vars);
+  const text = (templates: Templates, key: string, vars: TemplateVars = {}) => renderText(templates, key, vars) ?? "";
 
   const html = (chatId: number, body: string, replyMarkup?: InlineKeyboard) =>
     api.sendMessage(chatId, body, { parse_mode: "HTML", ...(replyMarkup ? { reply_markup: replyMarkup } : {}) });

@@ -10,6 +10,9 @@ const adminUrl = process.env.TEST_DATABASE_ADMIN_URL ?? "postgres://postgres@127
 const admin = new SQL({ url: adminUrl, max: 1 });
 await admin.unsafe(`DROP DATABASE IF EXISTS ${DB_NAME} WITH (FORCE)`);
 await admin.unsafe(`CREATE DATABASE ${DB_NAME}`);
+// Interleaved conflicting inserts into an exclusion-constrained table are resolved as "deadlock detected" after
+// deadlock_timeout (default 1 s per victim). Detect it quickly in tests; this changes timing only, not behaviour.
+await admin.unsafe(`ALTER DATABASE ${DB_NAME} SET deadlock_timeout = '50ms'`);
 await admin.close();
 
 const testUrl = new URL(adminUrl);

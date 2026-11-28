@@ -37,3 +37,17 @@ export async function finishUpdate(db: Queryable, bot: BotName, updateId: number
     [bot, updateId, error === undefined ? "DONE" : "FAILED", error === undefined ? null : error.slice(0, 300)],
   );
 }
+
+/**
+ * For long polling, which has exactly one consumer: at start-up every claim still marked PROCESSING belongs to a
+ * process that died, so free those updates for the next claim. Do not call it while other consumers may be running.
+ */
+export async function releaseStaleClaims(db: Queryable, bot: BotName): Promise<number> {
+  const rows = await db.query(
+    `UPDATE telegram_updates SET locked_until = now() - interval '1 second'
+      WHERE bot = $1 AND status = 'PROCESSING'
+      RETURNING update_id`,
+    [bot],
+  );
+  return rows.length;
+}
