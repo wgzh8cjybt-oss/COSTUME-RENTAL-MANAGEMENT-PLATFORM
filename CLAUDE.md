@@ -25,6 +25,8 @@ view (data model, decisions, risks) is in `docs/ARCHITECTURE.md`.
 - `bun test` : integration tests on a fresh DB created by `tests/helpers/setup.ts` (`TEST_DATABASE_ADMIN_URL`).
   Tests are Bun-only until a Node DB adapter exists.
 - `npm run typecheck` : `tsc --noEmit`.
+- `git config core.hooksPath .githooks` : turns on the secret scan (`scripts/check-secrets.sh`) before every commit;
+  run it once in every fresh clone.
 
 ## Environment limits seen so far
 - The Claude sandbox had no npm access, so Next.js, Prisma and Tailwind were not installed yet. `prisma/schema.prisma`
@@ -43,7 +45,12 @@ view (data model, decisions, risks) is in `docs/ARCHITECTURE.md`.
 - Booking, payment and deposit statuses are independent columns. Deposit is never revenue.
 
 ## Status
-- Done: schema parts 1-2 (catalog, units, customers, rentals, occupancies, history, outbox, deliveries).
-- In progress: client Telegram bot (webhook + polling, /start, my rentals, notifications worker, initData check).
-- Next: schema part 3 (payments, deposits, inspections, cleaning/repair, audit), booking core (availability, atomic
-  reservation, pricing), then web admin, admin bot, Nova Poshta, production setup.
+- Done: schema parts 1-2 plus audit_log and telegram_updates (catalog, units, customers, rentals, occupancies,
+  history, outbox, deliveries); Telegram foundation (Bot API client, webhook with dedupe and retry, Mini App initData
+  check); client bot handlers (/start, /help, /rentals, /terms, rental details with ownership check, blocked-bot
+  tracking). 47 unit and integration tests pass (`bun test`).
+- In progress: client bot runtime: notifications worker (outbox -> Telegram), long-polling runner, config, set-webhook
+  script. Not verified against the real Telegram yet: the sandbox cannot reach api.telegram.org.
+- Next: admin product creation service (the owner must be able to add new products from the admin bot and the web
+  admin), schema part 3 (payments, deposits, inspections, cleaning/repair), booking core (availability, atomic
+  reservation, pricing), then web admin, admin bot, Nova Poshta, production setup (VPS + HTTPS domain, backups).
