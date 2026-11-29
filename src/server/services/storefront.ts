@@ -189,6 +189,7 @@ export async function getPublicSettings(locale: Locale = "uk") {
     timeZone: "Europe/Kyiv",
     rental: { dayMode: s.rental.dayMode, durationDiscounts: s.rental.durationDiscounts },
     prepayment: s.prepayment,
+    reminders: s.notifications.returnReminderHours,
     pickup: {
       available: can("PICKUP") && scheduleConfigured(s.pickup),
       address: s.pickup.address,
@@ -241,7 +242,7 @@ export async function getMyBooking(customerId: string, bookingId: string) {
     where: { id, customerId },
     select: {
       ...bookingListSelect,
-      billableDays: true, discountAmount: true, feesAmount: true, deliveryAmount: true, holdExpiresAt: true,
+      billableDays: true, discountAmount: true, feesAmount: true, deliveryAmount: true, holdExpiresAt: true, returnDeadline: true,
       contactName: true, contactPhone: true, comment: true, cancelReason: true, pricingSnapshot: true,
       delivery: {
         select: {

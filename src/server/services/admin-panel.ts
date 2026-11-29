@@ -1,0 +1,132 @@
+import { z } from "zod";
+import type { BookingStatus } from "@/generated/prisma/enums";
+import { getPrisma } from "@/server/db/client";
+import type { Actor } from "@/server/auth/actor";
+import { hasPermission, Permission } from "@/server/auth/permissions";
+import { DomainError } from "@/server/errors";
+import { parseInput } from "@/server/validation";
+import { getAdminBooking } from "./admin-queries";
+import { cancelBooking, transitionBooking } from "./booking";
+import { canTransition, PRE_HANDOVER } from "./booking/status";
+import { addWaybill, updatePickupDetails } from "./delivery";
+import { recordDepositReceived, recordPayment, refundDeposit, withholdDeposit } from "./ledger";
+import { inspectUnit } from "./returns";
+import { getSettings } from "./settings";
+
+/**
+ * Owner / staff panel: booking card with the actions this person may perform (D-057).
+ * Every action calls the same services as the admin bot — no duplicated business rules.
+ */
+const PANEL_TRANSITIONS: BookingStatus[] = [
+  "AWAITING_PAYMENT", "RESERVED", "PREPARING", "READY_TO_SHIP", "SHIPPED_TO_CUSTOMER", "DELIVERED_TO_CUSTOMER",
+  "RENTAL_ACTIVE", "RETURN_EXPECTED", "RETURN_SHIPPED", "RETURNED",
+];
+
+export async function getPanelBooking(actor: Actor, bookingId: string) {
+  const data = await getAdminBooking(actor, parseInput(z.uuid(), bookingId));
+  if (!data) throw new DomainError("NOT_FOUND", "Booking not found");
+  const { booking: b, balances, canSeeFinance } = data;
+  const settings = await getSettings();
+  const inspected = new Set(b.inspections.map((i) => i.unitId));
+  const notifications = await getPrisma().notification.findMany({
+    where: { bookingId: b.id, channel: "TELEGRAM_CLIENT_BOT" },
+    select: { templateKey: true, status: true, createdAt: true, sentAt: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const status = b.status;
+  const open = status !== "CANCELLED" && status !== "COMPLETED";
+  return {
+    booking: b,
+    balances: canSeeFinance ? balances : null,
+    actions: {
+      transitions: PANEL_TRANSITIONS.filter((s) => s !== status && canTransition(status, s, b.deliveryMethod)),
+      canCancel: canTransition(status, "CANCELLED", b.deliveryMethod),
+      money: hasPermission(actor, Permission.PAYMENTS_RECORD) && status !== "CANCELLED",
+      finance: hasPermission(actor, Permission.FINANCE),
+      waybill: open && b.deliveryMethod === "NOVA_POSHTA",
+      pickupAddress: open && b.deliveryMethod === "PICKUP",
+      inspect: (status === "RETURNED" || status === "INSPECTION") && hasPermission(actor, Permission.INVENTORY_MANAGE)
+        ? b.items.flatMap((i) => i.units.filter((u) => !inspected.has(u.unit.id)).map((u) => ({
+            unitId: u.unit.id, inventoryNumber: u.unit.inventoryNumber, inflatable: i.product.isInflatable,
+          })))
+        : [],
+      suggested: {
+        payment: Math.max(0, balances.charged - balances.netPaid),
+        deposit: Math.max(0, b.depositAmount - balances.depositReceived),
+        depositHeld: balances.depositHeld,
+      },
+    },
+    reminders: {
+      hours: settings.notifications.returnReminderHours,
+      deadline: b.returnDeadline,
+      active: ["SHIPPED_TO_CUSTOMER", "DELIVERED_TO_CUSTOMER", "RENTAL_ACTIVE", "RETURN_EXPECTED"].includes(status) ||
+        PRE_HANDOVER.includes(status) || status === "PREPARING" || status === "READY_TO_SHIP",
+    },
+    notifications,
+  };
+}
+
+const money = z.object({ amount: z.int().positive(), idempotencyKey: z.string().min(8).max(100) });
+const method = z.enum(["CASH", "CARD_TRANSFER", "OTHER"]);
+
+export const panelAction = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("status"), to: z.enum(PANEL_TRANSITIONS as [BookingStatus, ...BookingStatus[]]) }),
+  z.object({ type: z.literal("cancel"), reason: z.string().trim().min(2).max(500) }),
+  money.extend({ type: z.literal("payment"), method }),
+  money.extend({ type: z.literal("deposit"), method }),
+  money.extend({ type: z.literal("depositRefund"), method }),
+  money.extend({ type: z.literal("depositWithhold"), reason: z.string().trim().min(3).max(500) }),
+  z.object({ type: z.literal("waybill"), direction: z.enum(["OUTBOUND", "RETURN"]), number: z.string() }),
+  z.object({ type: z.literal("pickupAddress"), address: z.string() }),
+  z.object({
+    type: z.literal("inspect"),
+    unitId: z.uuid(),
+    completenessOk: z.boolean(),
+    isDirty: z.boolean(),
+    isDamaged: z.boolean(),
+    damageDescription: z.string().trim().max(2000).optional(),
+    blowerOk: z.boolean().optional(),
+    batteryOk: z.boolean().optional(),
+    outcome: z.enum(["READY", "CLEANING", "REPAIR", "DAMAGED", "RETIRED"]),
+    expectedReadyAt: z.coerce.date().optional(),
+  }),
+]);
+export type PanelAction = z.input<typeof panelAction>;
+
+export async function performPanelAction(actor: Actor, bookingId: string, raw: PanelAction): Promise<{ note?: string }> {
+  const a = parseInput(panelAction, raw);
+  const id = parseInput(z.uuid(), bookingId);
+  switch (a.type) {
+    case "status": {
+      const res = await transitionBooking(actor, { bookingId: id, to: a.to as Exclude<BookingStatus, "CANCELLED" | "NEW_REQUEST"> });
+      return res.penalty ? { note: `penalty:${res.penalty.amount}:${res.penalty.lateDays}` } : {};
+    }
+    case "cancel":
+      await cancelBooking(actor, { bookingId: id, reason: a.reason });
+      return {};
+    case "payment":
+      await recordPayment(actor, { bookingId: id, amount: a.amount, method: a.method, idempotencyKey: a.idempotencyKey });
+      return {};
+    case "deposit":
+      await recordDepositReceived(actor, { bookingId: id, amount: a.amount, method: a.method, idempotencyKey: a.idempotencyKey });
+      return {};
+    case "depositRefund":
+      await refundDeposit(actor, { bookingId: id, amount: a.amount, method: a.method, idempotencyKey: a.idempotencyKey });
+      return {};
+    case "depositWithhold":
+      await withholdDeposit(actor, { bookingId: id, amount: a.amount, reason: a.reason, idempotencyKey: a.idempotencyKey });
+      return {};
+    case "waybill":
+      await addWaybill(actor, { bookingId: id, direction: a.direction, number: a.number.replace(/\s/g, "") });
+      return {};
+    case "pickupAddress":
+      await updatePickupDetails(actor, { bookingId: id, address: a.address });
+      return {};
+    case "inspect": {
+      const { type: _t, ...rest } = a;
+      void _t;
+      const res = await inspectUnit(actor, { bookingId: id, ...rest, damageDescription: rest.damageDescription || undefined });
+      return res.completed ? { note: "completed" } : {};
+    }
+  }
+}

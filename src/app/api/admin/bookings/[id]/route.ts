@@ -1,18 +1,21 @@
-import { z } from "zod";
 import { authenticateStaffRequest } from "@/server/auth/staff-session";
-import { DomainError } from "@/server/errors";
-import { json, route } from "@/server/http";
-import { getAdminBooking } from "@/server/services/admin-queries";
-import { parseInput } from "@/server/validation";
+import { json, readJson, route } from "@/server/http";
+import { getPanelBooking, performPanelAction, type PanelAction } from "@/server/services/admin-panel";
 
 export const dynamic = "force-dynamic";
 
-/** Booking card for staff; money balances only with the finance permission. */
-export const GET = route(async (request: Request, ctx: { params: Promise<{ id: string }> }) => {
+type Ctx = { params: Promise<{ id: string }> };
+
+/** Booking card with the actions this person may perform; money balances only with finance. */
+export const GET = route(async (request: Request, ctx: Ctx) => {
   const { actor } = await authenticateStaffRequest(request);
-  const id = parseInput(z.uuid(), (await ctx.params).id);
-  const data = await getAdminBooking(actor, id);
-  if (!data) throw new DomainError("NOT_FOUND", "Booking not found");
-  const { booking, balances, canSeeFinance } = data;
-  return json({ booking, balances: canSeeFinance ? balances : null });
+  return json(await getPanelBooking(actor, (await ctx.params).id));
+});
+
+/** Performs one action (status, cancel, money, waybill, pickup address, inspection) and returns the fresh card. */
+export const POST = route(async (request: Request, ctx: Ctx) => {
+  const { actor } = await authenticateStaffRequest(request);
+  const id = (await ctx.params).id;
+  const result = await performPanelAction(actor, id, (await readJson(request)) as PanelAction);
+  return json({ ...(await getPanelBooking(actor, id)), result });
 });

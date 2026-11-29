@@ -11,6 +11,7 @@ export type PublicSettings = {
   brand: string;
   rental: { dayMode: string | null; durationDiscounts: Array<{ minDays: number; percent: number }> };
   prepayment: { enabled: boolean; holdMinutes: number | null };
+  reminders: number[];
   pickup: {
     available: boolean; address: string | null; instructions: string | null; weekdays: number[];
     openTime: string | null; closeTime: string | null; slotMinutes: number | null;

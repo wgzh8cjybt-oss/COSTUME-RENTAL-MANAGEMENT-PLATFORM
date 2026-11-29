@@ -12,19 +12,21 @@ import { formatDate, formatDateTime, formatMoney, pick } from "@/client/format";
 import { useFetch } from "@/client/use-fetch";
 import { confirmDialog, haptic } from "@/client/telegram";
 import type { MessageKey } from "@/i18n/dictionaries";
-import { IconBag, IconList } from "@/ui/icons";
+import { IconBag, IconList, IconSettings, IconUsers } from "@/ui/icons";
 import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, Notice, Row, Section, Skeleton, TextArea, TextInput, cx } from "@/ui/kit";
 import { Photo } from "@/ui/photo";
 import { BookingStatusBadge, DepositBadge, PaymentBadge } from "@/ui/status";
+import { AccessDenied, BusinessSettings, LoginForm, type Me, OrderActions, type PanelBooking, ProfileCard, roleLabel, TeamBody } from "./admin-panel";
 
 /**
- * Owner / staff panel (stage 6B, D-056). Opened from the admin bot; access = staff allowlist.
- * Staff see orders; the catalog (costumes, sizes, prices, units, photos) is for the owner.
- * Actions on orders stay in the admin bot (one place for operations).
+ * Owner / staff panel (stage 6B, D-057). Opened from the admin bot (menu button «Панель»).
+ * Telegram not linked yet → login with the login/password issued by the owner.
+ * Tabs by permission: orders (everyone), catalog, team, settings (profile for everyone).
+ * Order actions call the same services as the admin bot.
  */
-type Me = { staff: { name: string; role: string }; can: { bookings: boolean; catalog: boolean; finance: boolean; settings: boolean } };
 const MeContext = createContext<Me | null>(null);
 const useMe = () => useContext(MeContext)!;
+const ReloadMeContext = createContext<() => void>(() => {});
 
 const uah = (kopecks: number | null | undefined) => (kopecks == null ? "" : String(kopecks / 100));
 const toKopecks = (v: string | undefined) => (v && v.trim() !== "" ? Math.round(Number(v.replace(",", ".")) * 100) : undefined);
@@ -49,7 +51,7 @@ export function AdminShell({ title, back, children }: { title: string; back?: bo
   else if (me.error) {
     body =
       me.error.code === "FORBIDDEN" ? (
-        <EmptyState title="Немає доступу" text="Увійдіть в адмін-бот за логіном і паролем, які видав власник." />
+        <LoginForm onDone={me.reload} />
       ) : me.error.code === "NOT_CONFIGURED" ? (
         <Notice tone="warn">Адмін-бот ще не підключено на сервері.</Notice>
       ) : (
@@ -60,19 +62,25 @@ export function AdminShell({ title, back, children }: { title: string; back?: bo
   const tabs = [
     { href: "/admin", label: "Замовлення", icon: IconList, show: true },
     { href: "/admin/catalog", label: "Каталог", icon: IconBag, show: Boolean(me.data?.can.catalog) },
+    { href: "/admin/team", label: "Команда", icon: IconUsers, show: Boolean(me.data?.can.staff) },
+    { href: "/admin/settings", label: "Налаштування", icon: IconSettings, show: true },
   ].filter((t) => t.show);
+  const showNav = Boolean(me.data) && !me.error;
 
   return (
-    <MeContext.Provider value={me.data ?? null}>
+    <ReloadMeContext.Provider value={me.reload}>
+    <MeContext.Provider value={me.error ? null : (me.data ?? null)}>
       <div className="mx-auto min-h-dvh max-w-xl bg-surface px-4 pb-28 pt-4">
         <header className="mb-4">
-          <p className="text-xs font-medium uppercase tracking-wide text-accent">Панель{me.data ? ` · ${me.data.staff.name}` : ""}</p>
-          <h1 className="text-[22px] font-bold leading-tight">{title}</h1>
+          <p className="text-xs font-medium uppercase tracking-wide text-accent">
+            Панель{showNav && me.data ? ` · ${me.data.staff.name} · ${roleLabel(me.data.staff.role, me.data.staff.permissions)}` : ""}
+          </p>
+          <h1 className="text-[22px] font-bold leading-tight">{me.error?.code === "FORBIDDEN" ? "Вхід" : title}</h1>
         </header>
         {body}
-        {me.data && tabs.length > 1 && (
+        {showNav && (
           <nav style={{ height: "var(--tabbar-h)" }} className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/95 backdrop-blur">
-            <ul className="mx-auto grid max-w-xl grid-cols-2 pt-1.5">
+            <ul className="mx-auto grid max-w-xl pt-1.5" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
               {tabs.map(({ href, label, icon: Icon }) => {
                 const active = href === "/admin" ? pathname === "/admin" || pathname.startsWith("/admin/orders") : pathname.startsWith(href);
                 return (
@@ -89,6 +97,7 @@ export function AdminShell({ title, back, children }: { title: string; back?: bo
         )}
       </div>
     </MeContext.Provider>
+    </ReloadMeContext.Provider>
   );
 }
 
@@ -161,6 +170,7 @@ type BookingCard = BookingRow & {
   items: Array<{ quantity: number; product: { name: unknown; sku: string }; variant: { sizeLabel: string }; units: Array<{ unit: { inventoryNumber: string; state: string } }> }>;
   delivery: { pickupAddress: string | null; city: string | null; warehouse: string | null; recipientName: string | null; recipientPhone: string | null; waybills: Array<{ direction: string; number: string }> } | null;
 };
+type OrderData = Omit<PanelBooking, "booking"> & { booking: BookingCard };
 
 export function AdminOrderScreen({ id }: { id: string }) {
   return (
@@ -172,16 +182,28 @@ export function AdminOrderScreen({ id }: { id: string }) {
 
 function OrderBody({ id }: { id: string }) {
   const me = useMe();
-  const { locale } = useApp();
-  const query = useFetch<{ booking: BookingCard; balances: { netPaid: number; charged: number; depositHeld: number } | null }>(me ? `/api/admin/bookings/${id}` : null);
+  const query = useFetch<OrderData>(me ? `/api/admin/bookings/${id}` : null);
+  // Fresh card returned by an action; replaced by the next GET (reload) when the URL changes.
+  const [fresh, setFresh] = useState<OrderData | null>(null);
   if (!me) return null;
-  if (query.error) return <ErrorState onRetry={query.reload} />;
-  if (!query.data) return <Skeleton className="h-64" />;
-  const { booking: b, balances } = query.data;
+  const data = fresh && fresh.booking.id === id ? fresh : query.data;
+  if (query.error && !data) return <ErrorState onRetry={query.reload} />;
+  if (!data) return <Skeleton className="h-64" />;
+  return (
+    <div className="space-y-4">
+      <OrderSummary data={data} />
+      <OrderActions data={data as unknown as PanelBooking} onChange={(d) => setFresh(d as unknown as OrderData)} />
+    </div>
+  );
+}
+
+function OrderSummary({ data }: { data: OrderData }) {
+  const { locale } = useApp();
+  const { booking: b, balances } = data;
   const out = b.delivery?.waybills.find((w) => w.direction === "OUTBOUND");
   const back = b.delivery?.waybills.find((w) => w.direction === "RETURN");
   return (
-    <div className="space-y-4">
+    <>
       <Card className="space-y-2">
         <p className="text-lg font-bold">{b.number}</p>
         <div className="flex flex-wrap gap-2">
@@ -229,7 +251,49 @@ function OrderBody({ id }: { id: string }) {
         </Card>
       </Section>
       {b.comment && <Notice>💬 {b.comment}</Notice>}
-      <Notice>Дії з бронюванням (статуси, оплата, ТТН, огляд) — у картці в адмін-боті.</Notice>
+    </>
+  );
+}
+
+// ───────────────────────────── Team & settings ─────────────────────────────
+
+export function AdminTeamScreen() {
+  return (
+    <AdminShell title="Команда">
+      <TeamGate />
+    </AdminShell>
+  );
+}
+
+function TeamGate() {
+  const me = useMe();
+  if (!me) return null;
+  if (!me.can.staff) return <AccessDenied text="Команду налаштовує власник." />;
+  return <TeamBody />;
+}
+
+export function AdminSettingsScreen() {
+  return (
+    <AdminShell title="Налаштування">
+      <SettingsBody />
+    </AdminShell>
+  );
+}
+
+function SettingsBody() {
+  const me = useMe();
+  const reloadMe = useContext(ReloadMeContext);
+  if (!me) return null;
+  return (
+    <div className="space-y-5">
+      <Section title="Мій профіль">
+        <ProfileCard me={me} onLogout={reloadMe} />
+      </Section>
+      {me.can.settings ? (
+        <BusinessSettings />
+      ) : (
+        <Notice>Ціни, правила оренди, самовивіз і нагадування змінює власник.</Notice>
+      )}
     </div>
   );
 }

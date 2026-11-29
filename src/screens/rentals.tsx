@@ -8,6 +8,7 @@ import { useApp } from "@/client/app-context";
 import { formatDate, formatDateTime, formatMoney, pick } from "@/client/format";
 import { confirmDialog, haptic } from "@/client/telegram";
 import type { MessageKey } from "@/i18n/dictionaries";
+import { hoursList, notificationLabel } from "@/i18n/notification-labels";
 import { Button, Card, Chip, EmptyState, ErrorState, Notice, Row, Screen, Section, Skeleton } from "@/ui/kit";
 import { BookingStatusBadge, DepositBadge, PaymentBadge } from "@/ui/status";
 
@@ -18,13 +19,15 @@ type BookingListItem = {
 };
 type BookingDetail = BookingListItem & {
   billableDays: number; rentAmount: number; discountAmount: number; feesAmount: number; deliveryAmount: number | null; depositAmount: number;
-  holdExpiresAt: string | null; cancelReason: string | null; canCancel: boolean;
+  holdExpiresAt: string | null; returnDeadline: string | null; cancelReason: string | null; canCancel: boolean;
   delivery: { method: string; recipientName: string | null; city: string | null; warehouse: string | null; pickupAddress: string | null; pickupInstructions: string | null; waybills: Array<{ direction: string; number: string; trackingStatus: string | null }> } | null;
   statusHistory: Array<{ toStatus: string; createdAt: string }>;
-  notifications: Array<{ templateKey: string; status: string; createdAt: string }>;
+  notifications: Array<{ templateKey: string; status: string; createdAt: string; sentAt: string | null }>;
 };
 
 const PAST = ["COMPLETED", "CANCELLED"];
+/** Return reminders are scheduled while the costume is with (or on its way to) the customer. */
+const BEFORE_RETURN = ["AWAITING_PAYMENT", "RESERVED", "PREPARING", "READY_TO_SHIP", "SHIPPED_TO_CUSTOMER", "DELIVERED_TO_CUSTOMER", "RENTAL_ACTIVE", "RETURN_EXPECTED"];
 
 function useNeedsTelegram() {
   const { inTelegram, t } = useApp();
@@ -82,7 +85,7 @@ export function RentalsScreen() {
 }
 
 export function RentalScreen({ id }: { id: string }) {
-  const { t, locale, inTelegram } = useApp();
+  const { t, locale, inTelegram, settings } = useApp();
   const query = useFetch<{ booking: BookingDetail }>(inTelegram ? `/api/me/bookings/${id}` : null);
   const b = query.data?.booking ?? null;
   const error = query.error ?? null;
@@ -173,6 +176,33 @@ export function RentalScreen({ id }: { id: string }) {
             </Card>
           </Section>
 
+          {BEFORE_RETURN.includes(b.status) && (
+            <Section title={t("rental.reminders")}>
+              <Card className="space-y-1">
+                {b.returnDeadline && <Row label={t("rental.returnBy")} value={formatDateTime(b.returnDeadline)} strong />}
+                <p className="text-sm text-hint">
+                  {settings && settings.reminders.length > 0
+                    ? t("rental.remindersText").replace("{hours}", hoursList([...settings.reminders].sort((x, y) => y - x), locale))
+                    : t("rental.remindersOff")}
+                </p>
+              </Card>
+            </Section>
+          )}
+
+          <Section title={t("rental.notifications")}>
+            <Card>
+              {b.notifications.filter((n) => n.status === "SENT").length === 0 ? (
+                <p className="text-sm text-hint">{t("rental.noNotifications")}</p>
+              ) : (
+                b.notifications
+                  .filter((n) => n.status === "SENT")
+                  .map((n, k) => (
+                    <Row key={k} label={notificationLabel(n.templateKey, locale)} value={<span className="text-sm text-hint">{formatDateTime(n.sentAt ?? n.createdAt)}</span>} />
+                  ))
+              )}
+            </Card>
+          </Section>
+
           <Section title={t("rental.history")}>
             <Card>
               {b.statusHistory.map((h, k) => (
@@ -181,8 +211,10 @@ export function RentalScreen({ id }: { id: string }) {
             </Card>
           </Section>
 
-          {b.canCancel && (
+          {b.canCancel ? (
             <Button variant="danger" block onClick={cancel} loading={cancelling}>{t("rental.cancel")}</Button>
+          ) : (
+            BEFORE_RETURN.includes(b.status) && <Notice>{t("rental.cancelHint")}</Notice>
           )}
         </div>
       )}

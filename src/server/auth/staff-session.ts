@@ -9,7 +9,7 @@ import { verifyInitData } from "./telegram-init-data";
 /**
  * Owner/staff Mini App (stage 6B): opened from the ADMIN bot, so initData is verified with the
  * admin bot token; the Telegram user must be an active staff member (same allowlist as the bot).
- * Permissions decide what each person sees (D-056).
+ * Permissions decide what each person sees (D-057).
  */
 export async function authenticateStaffRequest(request: Request): Promise<{ actor: Actor; staff: StaffUser }> {
   const token = process.env.TELEGRAM_ADMIN_BOT_TOKEN;
