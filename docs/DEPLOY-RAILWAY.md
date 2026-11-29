@@ -6,7 +6,8 @@
 «Каталог»). Логика запуска: `scripts/railway-start.mjs`.
 
 ## Один раз
-1. В проекте Railway есть PostgreSQL.
+1. PostgreSQL добавлен **в этот же проект**, рядом с приложением (**+ New → Database → Add PostgreSQL**).
+   База в другом проекте не подойдёт: ссылка `${{Postgres.DATABASE_URL}}` останется пустой.
 2. Сервис из GitHub-репозитория, ветка `main`.
 3. **Variables** сервиса (имена — строго так):
 
@@ -43,7 +44,9 @@
 - Новая Почта — этап 7.
 
 ## Если в логах
-- `DATABASE_URL is not set` — добавить переменную `DATABASE_URL`.
+- `DATABASE_URL is not set` — добавить переменную `DATABASE_URL`. Если она есть, а 👁 показывает
+  `empty string`: базы нет в этом проекте, или ссылку сохранили до создания базы — сохранить её
+  заново и нажать **Redeploy** (не Restart).
 - `bots are not connected yet, missing: …` — указано, чего не хватает: токена или домена.
 - `bot setup failed` — неверный токен: @BotFather → `/mybots` → бот → **API Token**.
 - `database migrations failed` — прислать эти строки разработчику, приложение не стартует до исправления.
