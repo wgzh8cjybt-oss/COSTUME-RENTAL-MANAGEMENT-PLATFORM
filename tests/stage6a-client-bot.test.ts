@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BOT_TEXTS, NOTIFICATION_TEXTS } from "@/bots/client/messages";
 import { processClientUpdate } from "@/bots/client/handler";
-import { TelegramBotApi, type TelegramUpdate } from "@/server/integrations/telegram/bot-api";
+import { TelegramBotApi, webhookSecret, type TelegramUpdate } from "@/server/integrations/telegram/bot-api";
 import { sendClientNotifications, MAX_SEND_ATTEMPTS } from "@/server/jobs/notification-sender";
 import { Template } from "@/server/services/notifications";
 import { enqueueReturnReminders, transitionBooking } from "@/server/services/booking";
@@ -127,10 +127,15 @@ describe("client bot updates (stage 6A)", () => {
         method: "POST", body: JSON.stringify(body),
         headers: { "content-type": "application/json", ...(secret ? { "x-telegram-bot-api-secret-token": secret } : {}) },
       });
-    delete process.env.TELEGRAM_WEBHOOK_SECRET;
+    delete process.env.TELEGRAM_CLIENT_BOT_TOKEN;
     expect((await webhook.POST(req("x", {}))).status).toBe(503);
-    process.env.TELEGRAM_WEBHOOK_SECRET = "s3cret-s3cret-s3cret";
+    // Without TELEGRAM_WEBHOOK_SECRET the secret is derived from the bot token.
+    delete process.env.TELEGRAM_WEBHOOK_SECRET;
     process.env.TELEGRAM_CLIENT_BOT_TOKEN = "123456:TEST-token-abcdef";
+    const derived = webhookSecret("123456:TEST-token-abcdef");
+    expect(derived).toMatch(/^[0-9a-f]{48}$/);
+    expect((await webhook.POST(req(derived, textUpdate("/start")))).status).not.toBe(401);
+    process.env.TELEGRAM_WEBHOOK_SECRET = "s3cret-s3cret-s3cret";
     expect((await webhook.POST(req("wrong-secret-value!!", textUpdate("/start")))).status).toBe(401);
     expect((await webhook.POST(req(null, textUpdate("/start")))).status).toBe(401);
     // A real token is set but the outgoing call goes nowhere in tests: the reply fails, the update is still processed once.

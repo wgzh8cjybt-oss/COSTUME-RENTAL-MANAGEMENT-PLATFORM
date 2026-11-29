@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { processAdminUpdate } from "@/bots/admin/handler";
 import { getStorage } from "@/server/integrations/storage";
-import { adminBotApi, type TelegramUpdate } from "@/server/integrations/telegram/bot-api";
+import { adminBotApi, type TelegramUpdate, webhookSecret } from "@/server/integrations/telegram/bot-api";
 
 export const dynamic = "force-dynamic";
 
@@ -17,10 +17,10 @@ function secretMatches(given: string | null, expected: string): boolean {
  * setWebhook (X-Telegram-Bot-Api-Secret-Token). Duplicate deliveries are ignored (update_id).
  */
 export async function POST(request: Request): Promise<Response> {
-  const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+  const token = process.env.TELEGRAM_ADMIN_BOT_TOKEN;
   const api = adminBotApi();
-  if (!secret || !api) return Response.json({ ok: false, error: "not configured" }, { status: 503 });
-  if (!secretMatches(request.headers.get("x-telegram-bot-api-secret-token"), secret)) {
+  if (!token || !api) return Response.json({ ok: false, error: "not configured" }, { status: 503 });
+  if (!secretMatches(request.headers.get("x-telegram-bot-api-secret-token"), webhookSecret(token))) {
     return Response.json({ ok: false }, { status: 401 });
   }
   const update = (await request.json().catch(() => null)) as TelegramUpdate | null;

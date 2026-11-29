@@ -1,3 +1,5 @@
+import { createHmac } from "node:crypto";
+
 /**
  * Minimal Telegram Bot API client (fetch-based, no SDK — D-042). The token is never logged:
  * errors carry only the method name, Telegram's error code and description.
@@ -149,6 +151,16 @@ export function clientBotApi(fetchImpl?: Fetch): TelegramBotApi | null {
 export function adminBotApi(fetchImpl?: Fetch): TelegramBotApi | null {
   const token = process.env.TELEGRAM_ADMIN_BOT_TOKEN;
   return token ? new TelegramBotApi(token, fetchImpl) : null;
+}
+
+/**
+ * Secret for the X-Telegram-Bot-Api-Secret-Token header: TELEGRAM_WEBHOOK_SECRET if set,
+ * otherwise derived from the bot token (HMAC) — nothing extra to configure (D-055).
+ */
+export function webhookSecret(botToken: string): string {
+  const explicit = process.env.TELEGRAM_WEBHOOK_SECRET;
+  if (explicit) return explicit;
+  return createHmac("sha256", botToken).update("telegram-webhook-secret").digest("hex").slice(0, 48);
 }
 
 /** Escapes user/DB values for parse_mode=HTML. */
