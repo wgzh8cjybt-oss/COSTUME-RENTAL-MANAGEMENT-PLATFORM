@@ -22,7 +22,9 @@
     "db:test:deploy": "dotenv -v DATABASE_URL=$DATABASE_URL_TEST -- prisma migrate deploy",
     "postinstall": "prisma generate",
     "bot:setup": "tsx scripts/telegram-setup.ts",
-    "bot:poll": "tsx scripts/telegram-poll.ts"
+    "bot:poll": "tsx scripts/telegram-poll.ts",
+    "test:start": "node --test tests/railway-start.test.mjs",
+    "start:prod": "node scripts/railway-start.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "7.0.9",
