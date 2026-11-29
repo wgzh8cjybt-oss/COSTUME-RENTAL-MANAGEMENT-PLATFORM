@@ -2,8 +2,8 @@ import "dotenv/config";
 import { runWorkerLoop } from "@/server/jobs/worker-loop";
 
 /**
- * Standalone background worker (`npm run worker`) — for a separate process/service.
- * On Railway the same loop runs inside the web app by default (RUN_WORKER, D-055).
+ * Background worker (`npm run worker`). In production scripts/railway-start.mjs starts it next to
+ * the web app and restarts it if it crashes (D-055).
  */
 let stopping = false;
 process.on("SIGTERM", () => (stopping = true));

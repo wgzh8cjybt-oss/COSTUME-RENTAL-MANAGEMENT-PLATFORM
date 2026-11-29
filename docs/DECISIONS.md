@@ -361,12 +361,11 @@ VPS в ЕС (например, Hetzner Cloud, Германия/Финлянди�
 ## D-055 · DECIDED · 29.11.2026 · Хостинг: Railway вместо VPS
 Владелец выбрал Railway (тариф Hobby) вместо OVH/VPS (D-047, деплой в D-010): не нужно
 администрировать сервер, HTTPS-адрес `*.up.railway.app` даётся сразу, домен можно купить позже.
-- Один сервис из репозитория (`Dockerfile`): `scripts/railway-start.mjs` — миграции
-  (`prisma migrate deploy`) → Next.js + воркер (воркер перезапускается при падении) → `bot:setup`.
-  Внутри `next start` воркер и настройка ботов отключены (`RUN_WORKER=false`,
-  `TELEGRAM_SETUP_ON_START=false`), чтобы не работать дважды.
-- Без Docker (`npm start` = `prisma migrate deploy && next start`): воркер стартует внутри приложения
-  (`src/instrumentation.ts`), боты настраиваются при старте, если APP_BASE_URL — https.
+- Один способ запуска (выбран при слиянии веток 29.11.2026): один сервис из репозитория по `Dockerfile`,
+  команда — `scripts/railway-start.mjs` (она же `npm start`): миграции (`prisma migrate deploy`) →
+  Next.js + воркер отдельным процессом (перезапуск при падении) → `bot:setup`. Сборка этого способа
+  на Railway уже проходила. Второй вариант (воркер внутри веб-приложения через `src/instrumentation.ts`)
+  удалён, чтобы воркер и настройка ботов не работали дважды.
 - `APP_BASE_URL` по умолчанию `https://$RAILWAY_PUBLIC_DOMAIN`; `TELEGRAM_WEBHOOK_SECRET` по умолчанию —
   HMAC-SHA256 от токена бота. Явные значения имеют приоритет. Секрет не проходит через чат.
 - `prisma`, `dotenv`, `tsx` — в dependencies (нужны в рантайме), Node 22.

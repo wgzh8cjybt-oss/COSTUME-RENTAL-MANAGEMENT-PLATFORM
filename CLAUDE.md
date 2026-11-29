@@ -55,6 +55,6 @@ Zod · React Hook Form · S3-совместимое хранилище · Telegr
 - Экономить лимиты: не читать весь репозиторий, не перечитывать готовое.
 
 ## Команды и код
-`npm run dev` · `npm run worker` · `npm test` (локальный PostgreSQL, `DATABASE_URL_TEST`) · `npm run lint` · `npm run typecheck`.
+`npm run dev` · `npm run worker` · `npm start` (прод: миграции → веб + воркер → боты) · `npm test` (локальный PostgreSQL, `DATABASE_URL_TEST`) · `npm run lint` · `npm run typecheck`.
 Логика — `src/server/services/*`. Миграции: `prisma migrate dev --create-only` → проверить SQL → `migrate deploy`;
 ручной SQL (exclusion constraint, CHECK, триггеры) Prisma не видит — не удалять.

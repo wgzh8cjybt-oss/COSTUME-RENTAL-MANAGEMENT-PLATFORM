@@ -9,7 +9,8 @@ import { claimJobs, completeJob, failJob, jobHandlers } from "./queue";
  * - every 5 s: send queued notifications through the client and admin bots;
  * - every 60 s: expire unpaid holds, mark overdue rentals, queue return reminders, run jobs.
  * Without bot tokens notifications simply stay queued (nothing is faked).
- * Runs either inside the web app (single Railway service, D-055) or as `npm run worker`.
+ * Runs as its own process: `npm run worker` locally; in production scripts/railway-start.mjs starts it
+ * next to the web app and restarts it if it crashes (D-055).
  * All steps are safe with several processes (row locks / SKIP LOCKED / dedupe keys).
  */
 const WORKER_ID = `${hostname()}:${process.pid}`;
@@ -62,13 +63,4 @@ export async function runWorkerLoop(shouldStop: () => boolean = () => false): Pr
     }
     await new Promise((r) => setTimeout(r, FAST_MS));
   }
-}
-
-const globalForWorker = globalThis as unknown as { __workerStarted?: boolean };
-
-/** Starts the loop once per process (guards against dev hot reloads). */
-export function startInProcessWorker(): void {
-  if (globalForWorker.__workerStarted) return;
-  globalForWorker.__workerStarted = true;
-  void runWorkerLoop();
 }

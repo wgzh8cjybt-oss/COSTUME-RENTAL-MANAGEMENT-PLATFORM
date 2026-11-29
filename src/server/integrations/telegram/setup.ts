@@ -2,8 +2,8 @@ import { BOT_TEXTS } from "@/bots/client/messages";
 import { adminBotApi, clientBotApi, webhookSecret } from "./bot-api";
 
 /**
- * Idempotent bot setup (webhooks, commands, Mini App menu button). Runs on every app start
- * when APP_BASE_URL is a public https:// URL, and via `npm run bot:setup`.
+ * Idempotent bot setup (webhooks, commands, Mini App menu button). `npm start`
+ * (scripts/railway-start.mjs) runs it after the web app is up; also `npm run bot:setup`.
  */
 export async function setupBots(log: (msg: string) => void = console.log): Promise<void> {
   const base = process.env.APP_BASE_URL?.replace(/\/$/, "");

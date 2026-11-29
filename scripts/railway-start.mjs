@@ -131,9 +131,7 @@ async function main() {
 
   // 2. Web app and worker
   log(`starting the web app on port ${env.PORT}`);
-  // The worker and the bot setup run as separate processes here, so the web app must not start them too.
-  const webEnv = { ...env, RUN_WORKER: "false", TELEGRAM_SETUP_ON_START: "false" };
-  track(spawn(bin("next"), ["start", "-p", env.PORT, "-H", "0.0.0.0"], { env: webEnv, stdio: "inherit" }), (code, signal) => {
+  track(spawn(bin("next"), ["start", "-p", env.PORT, "-H", "0.0.0.0"], { env, stdio: "inherit" }), (code, signal) => {
     log(`web app exited (${signal ?? code}); stopping the container`);
     stopAll(code || 1);
   });

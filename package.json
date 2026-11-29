@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "prisma migrate deploy && next start",
+    "start": "node scripts/railway-start.mjs",
     "worker": "tsx scripts/worker.ts",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
@@ -23,8 +23,7 @@
     "postinstall": "prisma generate",
     "bot:setup": "tsx scripts/telegram-setup.ts",
     "bot:poll": "tsx scripts/telegram-poll.ts",
-    "test:start": "node --test tests/railway-start.test.mjs",
-    "start:prod": "node scripts/railway-start.mjs"
+    "test:start": "node --test tests/railway-start.test.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "7.0.9",
