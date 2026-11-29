@@ -12,7 +12,9 @@
     "test": "bun test --timeout 30000",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "bot:client": "bun run scripts/run-client-bot.ts",
-    "bot:client:webhook": "bun run scripts/set-webhook.ts"
+    "bot:client:webhook": "bun run scripts/set-webhook.ts",
+    "db:migrate": "bun run scripts/migrate.ts",
+    "start": "bun run scripts/migrate.ts && bun run scripts/run-client-bot.ts"
   },
   "dependencies": {
     "zod": "^3.25.76"

@@ -25,6 +25,8 @@ view (data model, decisions, risks) is in `docs/ARCHITECTURE.md`.
 - `bun test` : integration tests on a fresh DB created by `tests/helpers/setup.ts` (`TEST_DATABASE_ADMIN_URL`).
   Tests are Bun-only until a Node DB adapter exists.
 - `npm run typecheck` : `tsc --noEmit`.
+- `bun run db:migrate` : apply pending migrations to `DATABASE_URL` (tracked in `schema_migrations`, advisory lock).
+- Deploy: `Dockerfile` + `railway.json` (one replica, polling); owner steps in `docs/DEPLOY-RAILWAY.md`.
 - `git config core.hooksPath .githooks` : turns on the secret scan (`scripts/check-secrets.sh`) before every commit;
   run it once in every fresh clone.
 
@@ -53,8 +55,9 @@ view (data model, decisions, risks) is in `docs/ARCHITECTURE.md`.
   history, outbox, deliveries); Telegram foundation (Bot API client, webhook with dedupe and retry, Mini App initData
   check); client bot handlers (/start, /help, /rentals, /terms, rental details with ownership check, blocked-bot
   tracking); client bot runtime (notification worker with retries, backoff and pause on 429/401, long polling,
-  webhook server with /healthz, `bun run bot:client`, `bun run bot:client:webhook`). 83 tests pass (`bun test`),
+  webhook server with /healthz, `bun run bot:client`, `bun run bot:client:webhook`). 85 tests pass (`bun test`),
   including the runner started as a separate process against a fake Bot API (`tests/e2e`).
+- Hosting chosen by the owner: Railway (Hobby). Deploy kit added (Dockerfile, railway.json, migrate script).
 - Not verified against the real Telegram: the sandbox cannot reach api.telegram.org. The owner runs the bot once with
   the real token in `.env` and reports what happens.
 - Next: admin product creation service (the owner must be able to add new products from the admin bot and the web
