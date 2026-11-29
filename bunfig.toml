@@ -1,3 +1,0 @@
-[test]
-# Creates a throw-away PostgreSQL database and applies prisma/migrations/*/migration.sql once per `bun test` run.
-preload = ["./tests/helpers/setup.ts"]

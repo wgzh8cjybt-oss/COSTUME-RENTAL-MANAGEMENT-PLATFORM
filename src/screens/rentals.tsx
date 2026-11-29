@@ -1,0 +1,191 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { api, ApiError } from "@/client/api";
+import { useFetch } from "@/client/use-fetch";
+import { useApp } from "@/client/app-context";
+import { formatDate, formatDateTime, formatMoney, pick } from "@/client/format";
+import { confirmDialog, haptic } from "@/client/telegram";
+import type { MessageKey } from "@/i18n/dictionaries";
+import { Button, Card, Chip, EmptyState, ErrorState, Notice, Row, Screen, Section, Skeleton } from "@/ui/kit";
+import { BookingStatusBadge, DepositBadge, PaymentBadge } from "@/ui/status";
+
+type Item = { quantity: number; product: { name: unknown; slug: string }; variant: { sizeLabel: string } };
+type BookingListItem = {
+  id: string; number: string; status: string; paymentStatus: string; depositStatus: string; deliveryMethod: string;
+  startDate: string; endDate: string; pickupAt: string | null; returnAt: string | null; totalDue: number; items: Item[];
+};
+type BookingDetail = BookingListItem & {
+  billableDays: number; rentAmount: number; discountAmount: number; feesAmount: number; deliveryAmount: number | null; depositAmount: number;
+  holdExpiresAt: string | null; cancelReason: string | null; canCancel: boolean;
+  delivery: { method: string; recipientName: string | null; city: string | null; warehouse: string | null; pickupAddress: string | null; pickupInstructions: string | null; waybills: Array<{ direction: string; number: string; trackingStatus: string | null }> } | null;
+  statusHistory: Array<{ toStatus: string; createdAt: string }>;
+  notifications: Array<{ templateKey: string; status: string; createdAt: string }>;
+};
+
+const PAST = ["COMPLETED", "CANCELLED"];
+
+function useNeedsTelegram() {
+  const { inTelegram, t } = useApp();
+  return inTelegram ? null : <Notice tone="warn">{t("error.UNAUTHENTICATED")}</Notice>;
+}
+
+function period(b: BookingListItem) {
+  return b.pickupAt && b.returnAt ? `${formatDateTime(b.pickupAt)} – ${formatDateTime(b.returnAt)}` : `${formatDate(b.startDate)} – ${formatDate(b.endDate)}`;
+}
+
+export function RentalsScreen() {
+  const { t, locale, inTelegram } = useApp();
+  const [tab, setTab] = useState<"current" | "past">("current");
+  const query = useFetch<{ bookings: BookingListItem[] }>(inTelegram ? "/api/me/bookings" : null);
+  const list = query.data?.bookings ?? null;
+  const error = query.error ?? null;
+  const load = query.reload;
+  const needsTelegram = useNeedsTelegram();
+
+  const shown = list?.filter((b) => (tab === "past" ? PAST.includes(b.status) : !PAST.includes(b.status)));
+  return (
+    <Screen title={t("rentals.title")}>
+      {needsTelegram}
+      {inTelegram && (
+        <>
+          <div className="mb-4 flex gap-2">
+            <Chip active={tab === "current"} onClick={() => setTab("current")}>{t("rentals.current")}</Chip>
+            <Chip active={tab === "past"} onClick={() => setTab("past")}>{t("rentals.past")}</Chip>
+          </div>
+          {error && <ErrorState text={t(`error.${error.code}` as MessageKey) ?? undefined} onRetry={load} />}
+          {!error && !list && <div className="space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-28" />)}</div>}
+          {shown?.length === 0 && <EmptyState title={t("rentals.empty")} text={t("rentals.emptyText")} />}
+          <ul className="space-y-3">
+            {shown?.map((b) => (
+              <li key={b.id}>
+                <Link href={`/rentals/${b.id}`} className="block rounded-3xl bg-section p-4 active:scale-[0.99]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold">{b.number}</span>
+                    <BookingStatusBadge status={b.status} />
+                  </div>
+                  <p className="mt-1 truncate text-sm">{b.items.map((i) => pick(i.product.name, locale)).join(", ")}</p>
+                  <p className="mt-1 text-sm text-hint">{period(b)}</p>
+                  <div className="mt-2 flex items-center justify-between">
+                    <PaymentBadge status={b.paymentStatus} />
+                    <span className="font-semibold tabular-nums">{formatMoney(b.totalDue)}</span>
+                  </div>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Screen>
+  );
+}
+
+export function RentalScreen({ id }: { id: string }) {
+  const { t, locale, inTelegram } = useApp();
+  const query = useFetch<{ booking: BookingDetail }>(inTelegram ? `/api/me/bookings/${id}` : null);
+  const b = query.data?.booking ?? null;
+  const error = query.error ?? null;
+  const load = query.reload;
+  const [cancelling, setCancelling] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const needsTelegram = useNeedsTelegram();
+
+  const cancel = async () => {
+    if (!(await confirmDialog(t("rental.cancelConfirm")))) return;
+    setCancelling(true);
+    try {
+      await api.post(`/api/me/bookings/${id}/cancel`, { reason: t("rental.cancelReason") });
+      haptic("success");
+      setNotice(t("rental.cancelled"));
+      load();
+    } catch (e) {
+      haptic("error");
+      setNotice(t(`error.${(e as ApiError).code}` as MessageKey));
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const out = b?.delivery?.waybills.find((w) => w.direction === "OUTBOUND");
+  const back = b?.delivery?.waybills.find((w) => w.direction === "RETURN");
+  return (
+    <Screen title={b?.number ?? " "} back>
+      {needsTelegram}
+      {error && <ErrorState text={error.code === "NOT_FOUND" ? t("error.NOT_FOUND") : undefined} onRetry={load} />}
+      {inTelegram && !b && !error && <Skeleton className="h-64" />}
+      {b && (
+        <div className="space-y-5">
+          {notice && <Notice>{notice}</Notice>}
+          <Card className="space-y-2">
+            <div className="flex flex-wrap gap-2">
+              <BookingStatusBadge status={b.status} />
+              <PaymentBadge status={b.paymentStatus} />
+              <DepositBadge status={b.depositStatus} />
+            </div>
+            {b.holdExpiresAt && b.paymentStatus === "UNPAID" && (
+              <Notice tone="warn">{t("success.hold")} {formatDateTime(b.holdExpiresAt)} — {t("success.holdText")}</Notice>
+            )}
+          </Card>
+
+          <Section title={t("rental.items")}>
+            <Card>
+              {b.items.map((i, k) => (
+                <Row key={k} label={`${pick(i.product.name, locale)} · ${i.variant.sizeLabel}`} value={`× ${i.quantity}`} />
+              ))}
+            </Card>
+          </Section>
+
+          <Section title={t("rental.dates")}>
+            <Card>
+              <p>{period(b)}</p>
+              <p className="text-sm text-hint">{b.billableDays} {t("common.days")}</p>
+            </Card>
+          </Section>
+
+          <Section title={t("rental.method")}>
+            <Card className="space-y-1">
+              {b.deliveryMethod === "PICKUP" ? (
+                <>
+                  <p className="font-medium">{t("cart.pickup")}</p>
+                  {b.delivery?.pickupAddress && <Row label={t("rental.address")} value={b.delivery.pickupAddress} />}
+                  {b.delivery?.pickupInstructions && <p className="text-sm text-hint">{b.delivery.pickupInstructions}</p>}
+                </>
+              ) : (
+                <>
+                  <p className="font-medium">{t("cart.novaPoshta")}</p>
+                  <p className="text-sm text-hint">{[b.delivery?.recipientName, b.delivery?.city, b.delivery?.warehouse].filter(Boolean).join(", ")}</p>
+                  {out && <Row label={t("rental.ttnOut")} value={out.number} />}
+                  {back && <Row label={t("rental.ttnBack")} value={back.number} />}
+                </>
+              )}
+            </Card>
+          </Section>
+
+          <Section title={t("rental.money")}>
+            <Card>
+              <Row label={t("cart.rent")} value={formatMoney(b.rentAmount)} />
+              {b.feesAmount > 0 && <Row label={t("cart.fees")} value={formatMoney(b.feesAmount)} />}
+              <Row label={t("cart.delivery")} value={b.deliveryAmount === null ? t("cart.deliveryTariff") : b.deliveryMethod === "PICKUP" ? t("cart.deliveryPickup") : formatMoney(b.deliveryAmount)} />
+              <Row label={t("common.deposit")} value={formatMoney(b.depositAmount)} />
+              <div className="my-2 border-t border-line" />
+              <Row label={t("common.total")} value={formatMoney(b.totalDue)} strong />
+            </Card>
+          </Section>
+
+          <Section title={t("rental.history")}>
+            <Card>
+              {b.statusHistory.map((h, k) => (
+                <Row key={k} label={t(`status.${h.toStatus}` as MessageKey)} value={<span className="text-sm text-hint">{formatDateTime(h.createdAt)}</span>} />
+              ))}
+            </Card>
+          </Section>
+
+          {b.canCancel && (
+            <Button variant="danger" block onClick={cancel} loading={cancelling}>{t("rental.cancel")}</Button>
+          )}
+        </div>
+      )}
+    </Screen>
+  );
+}

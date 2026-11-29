@@ -1,26 +1,62 @@
 {
-  "name": "costume-rental-management-platform",
+  "name": "costume-rental-platform",
   "version": "0.1.0",
   "private": true,
-  "description": "Costume rental management platform (Ukraine): Telegram Mini App, admin Telegram bot, web admin panel on one backend and one PostgreSQL database",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "UNLICENSED",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
-    "test": "bun test --timeout 30000",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "bot:client": "bun run scripts/run-client-bot.ts",
-    "bot:client:webhook": "bun run scripts/set-webhook.ts",
-    "db:migrate": "bun run scripts/migrate.ts",
-    "start": "bun run scripts/migrate.ts && bun run scripts/run-client-bot.ts"
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "worker": "tsx scripts/worker.ts",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:test:deploy": "dotenv -v DATABASE_URL=$DATABASE_URL_TEST -- prisma migrate deploy",
+    "postinstall": "prisma generate",
+    "bot:setup": "tsx scripts/telegram-setup.ts",
+    "bot:poll": "tsx scripts/telegram-poll.ts",
+    "test:start": "node --test tests/railway-start.test.mjs",
+    "start:prod": "node scripts/railway-start.mjs"
   },
   "dependencies": {
-    "zod": "^3.25.76"
+    "@hookform/resolvers": "7.0.9",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "aws4fetch": "1.0.20",
+    "luxon": "3.7.2",
+    "next": "16.4.6",
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-hook-form": "7.92.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": ">=22",
-    "typescript": ">=5.6.0"
+    "@eslint/eslintrc": "3.3.7",
+    "@tailwindcss/postcss": "4.3.5",
+    "@telegram-apps/init-data-node": "2.0.10",
+    "@types/luxon": "3.7.6",
+    "@types/node": "22.20.7",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "dotenv": "18.0.10",
+    "dotenv-cli": "11.1.0",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.4.6",
+    "postcss": "8.5.34",
+    "prisma": "7.10.1",
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
   }
 }

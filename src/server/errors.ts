@@ -1,0 +1,35 @@
+/** Business error with a stable code; user-facing text is resolved from i18n by code. */
+export type DomainErrorCode =
+  | "VALIDATION"
+  | "NOT_FOUND"
+  | "FORBIDDEN"
+  | "SETTINGS_INCOMPLETE"
+  | "UNAVAILABLE"
+  | "INVALID_TRANSITION"
+  | "CONFLICT"
+  | "TOO_SOON"
+  | "RENTAL_TOO_SHORT"
+  | "RENTAL_TOO_LONG"
+  | "UNIT_NOT_READY"
+  | "AMOUNT_EXCEEDS_BALANCE"
+  | "NOT_ALLOWED_FOR_METHOD"
+  | "WAYBILL_REQUIRED"
+  | "INSPECTION_INCOMPLETE"
+  | "UNAUTHENTICATED"
+  | "NOT_CONFIGURED"
+  | "RATE_LIMITED";
+
+export class DomainError extends Error {
+  constructor(
+    readonly code: DomainErrorCode,
+    message: string,
+    readonly details?: unknown,
+  ) {
+    super(message);
+    this.name = "DomainError";
+  }
+}
+
+export function isDomainError(error: unknown, code?: DomainErrorCode): error is DomainError {
+  return error instanceof DomainError && (code === undefined || error.code === code);
+}

@@ -1,19 +1,42 @@
-# Запуск клиентского бота на Railway
+# Запуск на Railway
 
-Что запускается: один сервис (бот в режиме long polling + рассылка уведомлений) и база PostgreSQL.
-Домен и HTTPS для бота не нужны. Они понадобятся позже, для Mini App.
+Один сервис из этого репозитория (ветка `main`, сборка по `Dockerfile`) и база PostgreSQL Railway.
+Контейнер по порядку: применяет миграции базы → запускает веб-приложение (Mini App, API, вебхуки
+обоих ботов) и воркер (уведомления, сроки броней) → подключает ботов (вебхуки, команды, кнопка
+«Каталог»). Логика запуска: `scripts/railway-start.mjs`.
 
-1. Railway → проект → **New → Database → PostgreSQL**.
-2. В том же проекте: **New → GitHub Repo →** `COSTUME-RENTAL-MANAGEMENT-PLATFORM`.
-3. В сервисе бота: **Settings → Source → Branch** → `stage-2-core-and-client-bot` (пока код не влит в `main`).
-4. В сервисе бота: **Variables** → добавить:
-   - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (ссылка на базу, Railway подставит сам);
-   - `CLIENT_BOT_TOKEN` = токен из @BotFather (только здесь, никогда в GitHub и в чат);
-   - `BOT_MODE` = `polling`.
-5. **Deploy**. В логах должно быть: `applied migration ...` и `client bot @<имя> is connected`.
-6. Написать боту `/start` в Telegram.
+## Один раз
+1. В проекте Railway есть PostgreSQL.
+2. Сервис из GitHub-репозитория, ветка `main`.
+3. **Variables** сервиса (имена — строго так):
 
-Важно: у сервиса бота должна быть ровно **одна** реплика (так задано в `railway.json`): два экземпляра в режиме
-polling мешают друг другу.
+| Имя | Значение |
+|---|---|
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
+| `TELEGRAM_CLIENT_BOT_TOKEN` | токен клиентского бота из @BotFather |
+| `TELEGRAM_ADMIN_BOT_TOKEN` | токен админ-бота из @BotFather |
+| `OWNER_TELEGRAM_ID` | ваш числовой Telegram ID (бот @userinfobot) |
+| `PORT` | `3000` |
 
-Миграции применяются автоматически при каждом старте (`scripts/migrate.ts`), повторно ничего не применяется.
+4. **Settings → Networking → Generate Domain**, порт `3000`.
+5. **Deploy**.
+
+Задавать не нужно: `APP_BASE_URL` (берётся из домена Railway) и `TELEGRAM_WEBHOOK_SECRET`
+(вычисляется из токена клиентского бота). Токены — только в Variables Railway, не в GitHub и не в чат.
+
+## Как проверить
+В **Deploy Logs** по порядку:
+`[start] applying database migrations` → `[start] web app is up, database is reachable` →
+`[start] bots are connected: webhooks, commands and the Mini App button are set`.
+Клиентский бот: `/start`, кнопка «Каталог» открывает Mini App. Админ-бот: `/start` → меню владельца.
+
+## Пока ожидает настройки
+- Фото костюмов: нужно хранилище R2 (`S3_*`, `MEDIA_PUBLIC_BASE_URL`), без него бот честно пишет об этом.
+- Каталог пуст: товары добавляются через Mini App владельца (этап 6B, следующий шаг).
+- Новая Почта — этап 7.
+
+## Если в логах
+- `DATABASE_URL is not set` — добавить переменную `DATABASE_URL`.
+- `bots are not connected yet, missing: …` — указано, чего не хватает: токена или домена.
+- `bot setup failed` — неверный токен: @BotFather → `/mybots` → бот → **API Token**.
+- `database migrations failed` — прислать эти строки разработчику, приложение не стартует до исправления.

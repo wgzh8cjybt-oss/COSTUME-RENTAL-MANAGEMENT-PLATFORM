@@ -1,10 +1,9 @@
+.git
+node_modules
+.next
+src/generated
+coverage
 .env
 .env.*
 !.env.example
-.git
-.githooks
-node_modules
-tests
-docs
-types
 *.log

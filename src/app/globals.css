@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens. Inside Telegram the official SDK sets --tg-theme-* variables, so the app follows
+ * the user's light / dark theme; the brand accent stays purple (stage 3, owner's choice).
+ * Outside Telegram (browser preview) the fallbacks below are used.
+ */
+:root {
+  --brand: #7c3aed;
+  --brand-strong: #6d28d9;
+  --c-bg: var(--tg-theme-bg-color, #ffffff);
+  --c-surface: var(--tg-theme-secondary-bg-color, #f4f2f9);
+  --c-section: var(--tg-theme-section-bg-color, #ffffff);
+  --c-text: var(--tg-theme-text-color, #16141d);
+  --c-hint: var(--tg-theme-hint-color, #6f6a80);
+  --c-link: var(--tg-theme-link-color, var(--brand));
+  --c-danger: var(--tg-theme-destructive-text-color, #d92d20);
+  --c-ok: #15803d;
+  --c-warn: #b45309;
+  --c-line: color-mix(in srgb, var(--c-hint) 22%, transparent);
+  --c-accent-soft: color-mix(in srgb, var(--brand) 13%, transparent);
+  --tabbar-h: calc(58px + env(safe-area-inset-bottom, 0px));
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-tg]) {
+    --c-bg: #121019;
+    --c-surface: #1c1926;
+    --c-section: #1c1926;
+    --c-text: #f3f1fa;
+    --c-hint: #9d97b3;
+    --c-link: #b794ff;
+    --c-ok: #4ade80;
+    --c-warn: #fbbf24;
+    --c-accent-soft: color-mix(in srgb, var(--brand) 28%, transparent);
+    color-scheme: dark;
+  }
+}
+:root[data-tg="dark"] {
+  --c-ok: #4ade80;
+  --c-warn: #fbbf24;
+  --c-accent-soft: color-mix(in srgb, var(--brand) 28%, transparent);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--c-bg);
+  --color-surface: var(--c-surface);
+  --color-section: var(--c-section);
+  --color-fg: var(--c-text);
+  --color-hint: var(--c-hint);
+  --color-link: var(--c-link);
+  --color-danger: var(--c-danger);
+  --color-ok: var(--c-ok);
+  --color-warn: var(--c-warn);
+  --color-line: var(--c-line);
+  --color-accent: var(--brand);
+  --color-accent-strong: var(--brand-strong);
+  --color-accent-soft: var(--c-accent-soft);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+html,
+body {
+  background: var(--c-bg);
+  color: var(--c-text);
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  min-height: var(--tg-viewport-stable-height, 100dvh);
+  overscroll-behavior-y: none;
+}
+
+.pb-safe {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.75rem);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
