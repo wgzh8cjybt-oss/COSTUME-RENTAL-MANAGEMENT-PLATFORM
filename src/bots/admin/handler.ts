@@ -36,6 +36,7 @@ import { inspectUnit } from "@/server/services/returns";
 import { bootstrapOwner, createStaffAccount, deactivateStaff, listStaff, loginStaff, resetStaffPassword } from "@/server/services/staff";
 import { replyToSupport } from "@/server/services/support";
 import { bookingLine, cardButtons, renderCard, STATUS_CODES } from "./card";
+import { miniAppUrl } from "@/bots/client/render";
 import { staffActor } from "./render";
 import { clearState, getState, setState, type AdminState } from "./session";
 import { applySetting, settingButtons, settingsMenu, SETTINGS_FIELDS } from "./settings";
@@ -247,7 +248,10 @@ async function onMessage(msg: NonNullable<TelegramUpdate["message"]>, actor: Act
 
   if (text === "/start" || text === "/menu") {
     await clearState(ui.chatId);
-    return ui.send(`Меню адміністратора. Ви: ${escapeHtml(staff.name)}.`, menuKeyboard(actor));
+    await ui.send(`Меню адміністратора. Ви: ${escapeHtml(staff.name)}.`, menuKeyboard(actor));
+    const panel = miniAppUrl("/admin");
+    if (panel) await ui.send("Панель із замовленнями та каталогом:", { inline_keyboard: [[{ text: "🛠 Відкрити панель", web_app: { url: panel } }]] });
+    return;
   }
   if (text === "/logout") {
     await clearState(ui.chatId);

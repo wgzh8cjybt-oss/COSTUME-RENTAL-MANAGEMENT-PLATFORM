@@ -33,7 +33,15 @@ export class S3Storage implements ObjectStorage {
   }
 }
 
+let override: ObjectStorage | null | undefined;
+
+/** Tests only: replace the storage (undefined restores the env-based one). */
+export function setStorageOverride(storage: ObjectStorage | null | undefined): void {
+  override = storage;
+}
+
 export function getStorage(): ObjectStorage | null {
+  if (override !== undefined) return override;
   const { S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_REGION } = process.env;
   if (!S3_ENDPOINT || !S3_BUCKET || !S3_ACCESS_KEY_ID || !S3_SECRET_ACCESS_KEY) return null;
   // R2 accepts "auto" as the region.

@@ -27,6 +27,8 @@ export function useFetch<T>(url: string | null) {
   }, [url, key]);
 
   const current = state && state.key === key ? state : null;
+  // While reloading the same URL, keep showing the previous data (no flicker, forms keep their state).
+  const previous = !current && url && state?.key.startsWith(`${url}#`) ? state : null;
   const reload = useCallback(() => setNonce((n) => n + 1), []);
-  return { data: current?.data, error: current?.error, loading: Boolean(url) && !current, reload };
+  return { data: current?.data ?? previous?.data, error: current?.error, loading: Boolean(url) && !current, reload };
 }

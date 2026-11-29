@@ -1,0 +1,660 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { createContext, useContext, useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { api, ApiError } from "@/client/api";
+import { useApp, useTelegramBack } from "@/client/app-context";
+import { formatDate, formatDateTime, formatMoney, pick } from "@/client/format";
+import { useFetch } from "@/client/use-fetch";
+import { confirmDialog, haptic } from "@/client/telegram";
+import type { MessageKey } from "@/i18n/dictionaries";
+import { IconBag, IconList } from "@/ui/icons";
+import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, Notice, Row, Section, Skeleton, TextArea, TextInput, cx } from "@/ui/kit";
+import { Photo } from "@/ui/photo";
+import { BookingStatusBadge, DepositBadge, PaymentBadge } from "@/ui/status";
+
+/**
+ * Owner / staff panel (stage 6B, D-056). Opened from the admin bot; access = staff allowlist.
+ * Staff see orders; the catalog (costumes, sizes, prices, units, photos) is for the owner.
+ * Actions on orders stay in the admin bot (one place for operations).
+ */
+type Me = { staff: { name: string; role: string }; can: { bookings: boolean; catalog: boolean; finance: boolean; settings: boolean } };
+const MeContext = createContext<Me | null>(null);
+const useMe = () => useContext(MeContext)!;
+
+const uah = (kopecks: number | null | undefined) => (kopecks == null ? "" : String(kopecks / 100));
+const toKopecks = (v: string | undefined) => (v && v.trim() !== "" ? Math.round(Number(v.replace(",", ".")) * 100) : undefined);
+
+function errorMessage(e: ApiError | null | undefined, t: (k: MessageKey) => string): string {
+  if (!e) return "";
+  if (e.code === "FORBIDDEN") return "⛔ Недостатньо прав.";
+  if (e.code === "NOT_CONFIGURED") return "Сервіс ще не налаштовано.";
+  if (e.code === "CONFLICT") return "Такий SKU або розмір уже існує.";
+  if (e.code === "VALIDATION") return "Перевірте поля форми.";
+  return t(`error.${e.code}` as MessageKey) ?? e.message;
+}
+
+export function AdminShell({ title, back, children }: { title: string; back?: boolean; children: React.ReactNode }) {
+  const { inTelegram } = useApp();
+  const pathname = usePathname();
+  useTelegramBack(Boolean(back));
+  const me = useFetch<Me>(inTelegram ? "/api/admin/me" : null);
+
+  let body: React.ReactNode = children;
+  if (!inTelegram) body = <Notice tone="warn">Відкрийте панель з адмін-бота (кнопка «Панель»).</Notice>;
+  else if (me.error) {
+    body =
+      me.error.code === "FORBIDDEN" ? (
+        <EmptyState title="Немає доступу" text="Увійдіть в адмін-бот за логіном і паролем, які видав власник." />
+      ) : me.error.code === "NOT_CONFIGURED" ? (
+        <Notice tone="warn">Адмін-бот ще не підключено на сервері.</Notice>
+      ) : (
+        <ErrorState onRetry={me.reload} />
+      );
+  } else if (!me.data) body = <Skeleton className="h-40" />;
+
+  const tabs = [
+    { href: "/admin", label: "Замовлення", icon: IconList, show: true },
+    { href: "/admin/catalog", label: "Каталог", icon: IconBag, show: Boolean(me.data?.can.catalog) },
+  ].filter((t) => t.show);
+
+  return (
+    <MeContext.Provider value={me.data ?? null}>
+      <div className="mx-auto min-h-dvh max-w-xl bg-surface px-4 pb-28 pt-4">
+        <header className="mb-4">
+          <p className="text-xs font-medium uppercase tracking-wide text-accent">Панель{me.data ? ` · ${me.data.staff.name}` : ""}</p>
+          <h1 className="text-[22px] font-bold leading-tight">{title}</h1>
+        </header>
+        {body}
+        {me.data && tabs.length > 1 && (
+          <nav style={{ height: "var(--tabbar-h)" }} className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/95 backdrop-blur">
+            <ul className="mx-auto grid max-w-xl grid-cols-2 pt-1.5">
+              {tabs.map(({ href, label, icon: Icon }) => {
+                const active = href === "/admin" ? pathname === "/admin" || pathname.startsWith("/admin/orders") : pathname.startsWith(href);
+                return (
+                  <li key={href}>
+                    <Link href={href} className={cx("flex flex-col items-center gap-0.5 py-1 text-[11px] font-medium", active ? "text-accent" : "text-hint")}>
+                      <Icon className="h-6 w-6" />
+                      {label}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+        )}
+      </div>
+    </MeContext.Provider>
+  );
+}
+
+// ───────────────────────────── Orders ─────────────────────────────
+
+type BookingRow = {
+  id: string; number: string; status: string; paymentStatus: string; contactName: string; deliveryMethod: string;
+  startDate: string; endDate: string; pickupAt: string | null; returnAt: string | null; totalDue: number;
+};
+
+const GROUPS = [
+  ["new", "Нові"], ["toShip", "До видачі"], ["active", "Активні"], ["returns", "Повернення"], ["overdue", "Прострочені"], ["inspection", "Перевірка"],
+] as const;
+
+const periodOf = (b: { pickupAt: string | null; returnAt: string | null; startDate: string; endDate: string }) =>
+  b.pickupAt && b.returnAt ? `${formatDateTime(b.pickupAt)} – ${formatDateTime(b.returnAt)}` : `${formatDate(b.startDate)} – ${formatDate(b.endDate)}`;
+
+export function AdminOrdersScreen() {
+  return (
+    <AdminShell title="Замовлення">
+      <OrdersBody />
+    </AdminShell>
+  );
+}
+
+function OrdersBody() {
+  const me = useMe();
+  const [group, setGroup] = useState<string>("new");
+  const [q, setQ] = useState("");
+  const query = useFetch<{ bookings: BookingRow[] }>(me ? (q.trim().length >= 2 ? `/api/admin/bookings?q=${encodeURIComponent(q.trim())}` : `/api/admin/bookings?group=${group}`) : null);
+  if (!me) return null;
+  return (
+    <div className="space-y-4">
+      <TextInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="Пошук: номер, імʼя, телефон, SKU, ТТН" />
+      {!q && (
+        <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4">
+          {GROUPS.map(([g, label]) => (
+            <Chip key={g} active={group === g} onClick={() => setGroup(g)}>{label}</Chip>
+          ))}
+        </div>
+      )}
+      {query.error && <ErrorState onRetry={query.reload} />}
+      {query.loading && <Skeleton className="h-28" />}
+      {query.data?.bookings.length === 0 && <EmptyState title="Порожньо" text="Тут немає бронювань." />}
+      <ul className="space-y-3">
+        {query.data?.bookings.map((b) => (
+          <li key={b.id}>
+            <Link href={`/admin/orders/${b.id}`} className="block rounded-3xl bg-section p-4 active:scale-[0.99]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold">{b.number}</span>
+                <BookingStatusBadge status={b.status} />
+              </div>
+              <p className="mt-1 text-sm">{b.contactName} · {b.deliveryMethod === "PICKUP" ? "самовивіз" : "Нова Пошта"}</p>
+              <p className="text-sm text-hint">{periodOf(b)}</p>
+              <div className="mt-2 flex items-center justify-between">
+                <PaymentBadge status={b.paymentStatus} />
+                <span className="font-semibold tabular-nums">{formatMoney(b.totalDue)}</span>
+              </div>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+type BookingCard = BookingRow & {
+  depositStatus: string; contactPhone: string; billableDays: number; rentAmount: number; depositAmount: number; comment: string | null;
+  customer: { username: string | null; botBlockedAt: string | null };
+  items: Array<{ quantity: number; product: { name: unknown; sku: string }; variant: { sizeLabel: string }; units: Array<{ unit: { inventoryNumber: string; state: string } }> }>;
+  delivery: { pickupAddress: string | null; city: string | null; warehouse: string | null; recipientName: string | null; recipientPhone: string | null; waybills: Array<{ direction: string; number: string }> } | null;
+};
+
+export function AdminOrderScreen({ id }: { id: string }) {
+  return (
+    <AdminShell title="Бронювання" back>
+      <OrderBody id={id} />
+    </AdminShell>
+  );
+}
+
+function OrderBody({ id }: { id: string }) {
+  const me = useMe();
+  const { locale } = useApp();
+  const query = useFetch<{ booking: BookingCard; balances: { netPaid: number; charged: number; depositHeld: number } | null }>(me ? `/api/admin/bookings/${id}` : null);
+  if (!me) return null;
+  if (query.error) return <ErrorState onRetry={query.reload} />;
+  if (!query.data) return <Skeleton className="h-64" />;
+  const { booking: b, balances } = query.data;
+  const out = b.delivery?.waybills.find((w) => w.direction === "OUTBOUND");
+  const back = b.delivery?.waybills.find((w) => w.direction === "RETURN");
+  return (
+    <div className="space-y-4">
+      <Card className="space-y-2">
+        <p className="text-lg font-bold">{b.number}</p>
+        <div className="flex flex-wrap gap-2">
+          <BookingStatusBadge status={b.status} />
+          <PaymentBadge status={b.paymentStatus} />
+          <DepositBadge status={b.depositStatus} />
+        </div>
+        <Row label="Клієнт" value={`${b.contactName}${b.customer.username ? ` (@${b.customer.username})` : ""}`} />
+        <Row label="Телефон" value={<a className="text-link" href={`tel:${b.contactPhone}`}>{b.contactPhone}</a>} />
+        <Row label="Період" value={`${periodOf(b)} · ${b.billableDays} діб`} />
+        {b.customer.botBlockedAt && <Notice tone="warn">Клієнт заблокував бота — сповіщення не доходять.</Notice>}
+      </Card>
+      <Section title="Костюми">
+        <Card>
+          {b.items.map((i, k) => (
+            <Row key={k} label={`${pick(i.product.name, locale)} · ${i.variant.sizeLabel}`} value={i.units.map((u) => u.unit.inventoryNumber).join(", ")} />
+          ))}
+        </Card>
+      </Section>
+      <Section title="Отримання">
+        <Card>
+          {b.deliveryMethod === "PICKUP" ? (
+            <Row label="Самовивіз" value={b.delivery?.pickupAddress ?? "—"} />
+          ) : (
+            <>
+              <Row label="Нова Пошта" value={[b.delivery?.city, b.delivery?.warehouse].filter(Boolean).join(", ")} />
+              <Row label="Отримувач" value={[b.delivery?.recipientName, b.delivery?.recipientPhone].filter(Boolean).join(", ")} />
+              <Row label="ТТН" value={out?.number ?? "—"} />
+              <Row label="ТТН повернення" value={back?.number ?? "—"} />
+            </>
+          )}
+        </Card>
+      </Section>
+      <Section title="Розрахунок">
+        <Card>
+          <Row label="Оренда" value={formatMoney(b.rentAmount)} />
+          <Row label="Застава" value={formatMoney(b.depositAmount)} />
+          <Row label="Разом" value={formatMoney(b.totalDue)} strong />
+          {balances && (
+            <>
+              <Row label="Сплачено" value={`${formatMoney(balances.netPaid)} з ${formatMoney(balances.charged)}`} />
+              <Row label="Застава на руках" value={formatMoney(balances.depositHeld)} />
+            </>
+          )}
+        </Card>
+      </Section>
+      {b.comment && <Notice>💬 {b.comment}</Notice>}
+      <Notice>Дії з бронюванням (статуси, оплата, ТТН, огляд) — у картці в адмін-боті.</Notice>
+    </div>
+  );
+}
+
+// ───────────────────────────── Catalog ─────────────────────────────
+
+type ProductRow = { id: string; sku: string; name: unknown; status: string; isInflatable: boolean; dayPrice: number; sizes: string[]; units: number; unitsAvailable: number; coverUrl: string | null };
+
+const STATUS_LABEL: Record<string, string> = { DRAFT: "Чернетка", PUBLISHED: "Опубліковано", ARCHIVED: "Архів" };
+
+export function AdminCatalogScreen() {
+  return (
+    <AdminShell title="Каталог">
+      <CatalogBody />
+    </AdminShell>
+  );
+}
+
+function CatalogBody() {
+  const me = useMe();
+  const { locale } = useApp();
+  const query = useFetch<{ products: ProductRow[] }>(me?.can.catalog ? "/api/admin/products" : null);
+  if (!me) return null;
+  if (!me.can.catalog) return <EmptyState title="Немає доступу" text="Каталог доступний власнику." />;
+  return (
+    <div className="space-y-4">
+      <Link href="/admin/catalog/new" className="block"><Button block>➕ Новий костюм</Button></Link>
+      {query.error && <ErrorState onRetry={query.reload} />}
+      {query.loading && <Skeleton className="h-40" />}
+      {query.data?.products.length === 0 && <EmptyState title="Каталог порожній" text="Додайте перший костюм." />}
+      <ul className="space-y-3">
+        {query.data?.products.map((p) => (
+          <li key={p.id}>
+            <Link href={`/admin/catalog/${p.id}`} className="flex gap-3 rounded-3xl bg-section p-3 active:scale-[0.99]">
+              <Photo url={p.coverUrl} alt={pick(p.name, locale)} className="h-20 w-16 shrink-0 rounded-2xl" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold">{pick(p.name, locale)}</p>
+                <p className="text-sm text-hint">{p.sku} · {formatMoney(p.dayPrice)} / доба</p>
+                <p className="text-sm text-hint">Розміри: {p.sizes.join(", ") || "—"} · екземплярів {p.unitsAvailable}/{p.units}</p>
+                <Badge tone={p.status === "PUBLISHED" ? "ok" : "neutral"}>{STATUS_LABEL[p.status]}</Badge>
+              </div>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const productSchema = z
+  .object({
+    nameUk: z.string().trim().min(2, "Вкажіть назву"),
+    sku: z.string().trim().regex(/^[A-Za-z0-9-]{2,40}$/, "Латиниця, цифри, дефіс"),
+    categoryId: z.string().optional(),
+    isInflatable: z.boolean(),
+    kind: z.enum(["COSTUME", "ACCESSORY"]),
+    descriptionUk: z.string().optional(),
+    careUk: z.string().optional(),
+    color: z.string().optional(),
+    dayPrice: z.string().regex(/^\d+([.,]\d{1,2})?$/, "Ціна за добу, грн"),
+    extraDayPrice: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Сума, грн").optional(),
+    deposit: z.string().regex(/^\d+([.,]\d{1,2})?$/, "Застава, грн"),
+    minDays: z.string().regex(/^\d*$/).optional(),
+    maxDays: z.string().regex(/^\d*$/).optional(),
+    purchaseCost: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/).optional(),
+    isRecommended: z.boolean(),
+    sizes: z.string().optional(),
+  });
+type ProductForm = z.infer<typeof productSchema>;
+
+type ProductFull = {
+  id: string; sku: string; slug: string; status: string; kind: "COSTUME" | "ACCESSORY"; isInflatable: boolean; name: { uk?: string };
+  description: { uk?: string } | null; careInstructions: { uk?: string } | null; color: string | null; categoryId: string | null;
+  dayPrice: number; extraDayPrice: number | null; deposit: number; minDays: number | null; maxDays: number | null; purchaseCost: number | null; isRecommended: boolean;
+  variants: Array<{ id: string; sizeLabel: string; heightMinCm: number | null; heightMaxCm: number | null; isActive: boolean }>;
+  kitComponents: Array<{ name: { uk?: string }; isRequired: boolean; quantity: number }>;
+  units: Array<{ id: string; inventoryNumber: string; state: string; techStatus: string; variant: { sizeLabel: string } }>;
+  photos: Array<{ id: string; isCover: boolean; url: string | null; processingStatus: string; approvalStatus: string }>;
+};
+
+function toPayload(v: ProductForm) {
+  return {
+    sku: v.sku.trim().toUpperCase(),
+    kind: v.kind,
+    isInflatable: v.isInflatable,
+    categoryId: v.categoryId || undefined,
+    name: { uk: v.nameUk.trim() },
+    description: v.descriptionUk?.trim() ? { uk: v.descriptionUk.trim() } : undefined,
+    careInstructions: v.careUk?.trim() ? { uk: v.careUk.trim() } : undefined,
+    color: v.color?.trim() || undefined,
+    dayPrice: toKopecks(v.dayPrice)!,
+    extraDayPrice: toKopecks(v.extraDayPrice),
+    deposit: toKopecks(v.deposit)!,
+    minDays: v.minDays ? Number(v.minDays) : undefined,
+    maxDays: v.maxDays ? Number(v.maxDays) : undefined,
+    purchaseCost: toKopecks(v.purchaseCost),
+    isRecommended: v.isRecommended,
+  };
+}
+
+function ProductFields({ form, categories, creating }: { form: ReturnType<typeof useForm<ProductForm>>; categories: Array<{ id: string; name: unknown }>; creating: boolean }) {
+  const { locale } = useApp();
+  const e = form.formState.errors;
+  return (
+    <Card className="space-y-3">
+      <Field label="Назва" error={e.nameUk?.message}><TextInput {...form.register("nameUk")} placeholder="Надувний динозавр" /></Field>
+      <Field label="SKU (артикул)" error={e.sku?.message}><TextInput {...form.register("sku")} placeholder="DINO-01" disabled={!creating} /></Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Ціна за добу, грн" error={e.dayPrice?.message}><TextInput inputMode="decimal" {...form.register("dayPrice")} /></Field>
+        <Field label="Застава, грн" error={e.deposit?.message}><TextInput inputMode="decimal" {...form.register("deposit")} /></Field>
+        <Field label="Наступні доби, грн" error={e.extraDayPrice?.message}><TextInput inputMode="decimal" placeholder="як перша" {...form.register("extraDayPrice")} /></Field>
+        <Field label="Закупівля, грн"><TextInput inputMode="decimal" {...form.register("purchaseCost")} /></Field>
+        <Field label="Мін. діб"><TextInput inputMode="numeric" {...form.register("minDays")} /></Field>
+        <Field label="Макс. діб"><TextInput inputMode="numeric" {...form.register("maxDays")} /></Field>
+      </div>
+      {creating && (
+        <Field label="Розміри через кому" error={e.sizes?.message}><TextInput {...form.register("sizes")} placeholder="S, M, L  або  Один розмір" /></Field>
+      )}
+      <Field label="Категорія">
+        <select {...form.register("categoryId")} className="w-full rounded-2xl border border-line bg-bg px-4 py-3 text-[16px]">
+          <option value="">— без категорії —</option>
+          {categories.map((c) => <option key={c.id} value={c.id}>{pick(c.name, locale)}</option>)}
+        </select>
+      </Field>
+      <Field label="Тип">
+        <select {...form.register("kind")} className="w-full rounded-2xl border border-line bg-bg px-4 py-3 text-[16px]">
+          <option value="COSTUME">Костюм</option>
+          <option value="ACCESSORY">Аксесуар</option>
+        </select>
+      </Field>
+      <label className="flex items-center gap-3 px-1"><input type="checkbox" className="h-5 w-5 accent-[var(--brand)]" {...form.register("isInflatable")} /> Надувний (з вентилятором)</label>
+      <label className="flex items-center gap-3 px-1"><input type="checkbox" className="h-5 w-5 accent-[var(--brand)]" {...form.register("isRecommended")} /> Показувати в рекомендаціях</label>
+      <Field label="Колір"><TextInput {...form.register("color")} /></Field>
+      <Field label="Опис"><TextArea rows={4} {...form.register("descriptionUk")} /></Field>
+      <Field label="Догляд"><TextArea {...form.register("careUk")} /></Field>
+    </Card>
+  );
+}
+
+export function AdminNewProductScreen() {
+  return (
+    <AdminShell title="Новий костюм" back>
+      <NewProductBody />
+    </AdminShell>
+  );
+}
+
+function NewProductBody() {
+  const me = useMe();
+  const { t } = useApp();
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const categories = useFetch<{ categories: Array<{ id: string; name: unknown }> }>(me?.can.catalog ? "/api/admin/categories" : null);
+  const form = useForm<ProductForm>({
+    resolver: zodResolver(productSchema),
+    defaultValues: { kind: "COSTUME", isInflatable: false, isRecommended: false, sizes: "Один розмір" },
+  });
+  if (!me) return null;
+  const submit = form.handleSubmit(async (v) => {
+    setError(null);
+    const sizes = (v.sizes ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    try {
+      const res = await api.post<{ product: { id: string } }>("/api/admin/products", {
+        ...toPayload(v),
+        slug: v.sku.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+        variants: (sizes.length ? sizes : ["Один розмір"]).map((sizeLabel, i) => ({ sizeLabel, sortOrder: i })),
+      });
+      haptic("success");
+      router.replace(`/admin/catalog/${res.product.id}`);
+    } catch (e) {
+      setError(errorMessage(e as ApiError, t));
+    }
+  });
+  return (
+    <form onSubmit={submit} className="space-y-4" noValidate>
+      <ProductFields form={form} categories={categories.data?.categories ?? []} creating />
+      {error && <Notice tone="danger">{error}</Notice>}
+      <Button type="submit" block loading={form.formState.isSubmitting}>Створити (як чернетку)</Button>
+    </form>
+  );
+}
+
+export function AdminProductScreen({ id }: { id: string }) {
+  return (
+    <AdminShell title="Костюм" back>
+      <ProductBody id={id} />
+    </AdminShell>
+  );
+}
+
+function ProductBody({ id }: { id: string }) {
+  const me = useMe();
+  const query = useFetch<{ product: ProductFull }>(me?.can.catalog ? `/api/admin/products/${id}` : null);
+  const categories = useFetch<{ categories: Array<{ id: string; name: unknown }> }>(me?.can.catalog ? "/api/admin/categories" : null);
+  if (!me) return null;
+  if (!me.can.catalog) return <EmptyState title="Немає доступу" text="Каталог доступний власнику." />;
+  if (query.error) return <ErrorState onRetry={query.reload} />;
+  if (!query.data || !categories.data) return <Skeleton className="h-64" />;
+  return <ProductEditor key={query.data.product.id} product={query.data.product} categories={categories.data.categories} reload={query.reload} />;
+}
+
+function ProductEditor({ product: p, categories, reload }: { product: ProductFull; categories: Array<{ id: string; name: unknown }>; reload: () => void }) {
+  const { t } = useApp();
+  const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    setMsg(null);
+    try {
+      await fn();
+      haptic("success");
+      setMsg({ tone: "ok", text: ok });
+      reload();
+    } catch (e) {
+      haptic("error");
+      setMsg({ tone: "danger", text: errorMessage(e as ApiError, t) });
+    }
+  };
+  const form = useForm<ProductForm>({
+    resolver: zodResolver(productSchema),
+    defaultValues: {
+      nameUk: p.name.uk ?? "", sku: p.sku, categoryId: p.categoryId ?? "", isInflatable: p.isInflatable, kind: p.kind,
+      descriptionUk: p.description?.uk ?? "", careUk: p.careInstructions?.uk ?? "", color: p.color ?? "",
+      dayPrice: uah(p.dayPrice), extraDayPrice: uah(p.extraDayPrice), deposit: uah(p.deposit),
+      minDays: p.minDays ? String(p.minDays) : "", maxDays: p.maxDays ? String(p.maxDays) : "",
+      purchaseCost: uah(p.purchaseCost), isRecommended: p.isRecommended,
+    },
+  });
+  const save = form.handleSubmit((v) => {
+    const { sku: _sku, ...patch } = toPayload(v);
+    void _sku;
+    return run(() => api.patch(`/api/admin/products/${p.id}`, { ...patch, categoryId: v.categoryId || null }), "Збережено");
+  });
+  const setStatus = (status: string) => run(() => api.patch(`/api/admin/products/${p.id}`, { status }), `Статус: ${STATUS_LABEL[status]}`);
+
+  return (
+    <div className="space-y-5">
+      <Card className="flex items-center justify-between gap-3">
+        <div>
+          <p className="font-semibold">{p.name.uk}</p>
+          <Badge tone={p.status === "PUBLISHED" ? "ok" : "neutral"}>{STATUS_LABEL[p.status]}</Badge>
+        </div>
+        {p.status !== "PUBLISHED" ? (
+          <Button onClick={() => setStatus("PUBLISHED")}>Опублікувати</Button>
+        ) : (
+          <Button variant="secondary" onClick={() => setStatus("DRAFT")}>Зняти з показу</Button>
+        )}
+      </Card>
+      {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+
+      <form onSubmit={save} className="space-y-3" noValidate>
+        <ProductFields form={form} categories={categories} creating={false} />
+        <Button type="submit" block loading={form.formState.isSubmitting}>Зберегти</Button>
+      </form>
+
+      <SizesSection product={p} run={run} />
+      <KitSection product={p} run={run} />
+      <UnitsSection product={p} run={run} />
+      <PhotosSection product={p} run={run} />
+
+      {p.status !== "ARCHIVED" && (
+        <Button variant="danger" block onClick={async () => (await confirmDialog("Перенести костюм в архів? Він зникне з каталогу.")) && setStatus("ARCHIVED")}>
+          В архів
+        </Button>
+      )}
+    </div>
+  );
+}
+
+type Run = (fn: () => Promise<unknown>, ok: string) => Promise<void>;
+
+function SizesSection({ product: p, run }: { product: ProductFull; run: Run }) {
+  const [label, setLabel] = useState("");
+  const [hMin, setHMin] = useState("");
+  const [hMax, setHMax] = useState("");
+  return (
+    <Section title="Розміри">
+      <Card className="space-y-3">
+        {p.variants.map((v) => (
+          <Row key={v.id} label={v.sizeLabel} value={v.heightMinCm || v.heightMaxCm ? `${v.heightMinCm ?? "…"}–${v.heightMaxCm ?? "…"} см` : ""} />
+        ))}
+        <div className="grid grid-cols-3 gap-2">
+          <TextInput placeholder="Розмір" value={label} onChange={(e) => setLabel(e.target.value)} />
+          <TextInput placeholder="Зріст від" inputMode="numeric" value={hMin} onChange={(e) => setHMin(e.target.value)} />
+          <TextInput placeholder="до" inputMode="numeric" value={hMax} onChange={(e) => setHMax(e.target.value)} />
+        </div>
+        <Button
+          variant="secondary"
+          block
+          disabled={!label.trim()}
+          onClick={() =>
+            run(async () => {
+              await api.post(`/api/admin/products/${p.id}/variants`, {
+                sizeLabel: label.trim(), heightMinCm: hMin ? Number(hMin) : undefined, heightMaxCm: hMax ? Number(hMax) : undefined, sortOrder: p.variants.length,
+              });
+              setLabel(""); setHMin(""); setHMax("");
+            }, "Розмір додано")
+          }
+        >
+          Додати розмір
+        </Button>
+      </Card>
+    </Section>
+  );
+}
+
+function KitSection({ product: p, run }: { product: ProductFull; run: Run }) {
+  const [required, setRequired] = useState(p.kitComponents.filter((k) => k.isRequired).map((k) => k.name.uk).join("\n"));
+  const [optional, setOptional] = useState(p.kitComponents.filter((k) => !k.isRequired).map((k) => k.name.uk).join("\n"));
+  const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
+  return (
+    <Section title="Комплектація">
+      <Card className="space-y-3">
+        <Field label="Входить (по одному на рядок)"><TextArea rows={4} value={required} onChange={(e) => setRequired(e.target.value)} placeholder={"Костюм\nВентилятор\nБатарейний блок"} /></Field>
+        <Field label="За бажанням"><TextArea rows={2} value={optional} onChange={(e) => setOptional(e.target.value)} /></Field>
+        <Button
+          variant="secondary"
+          block
+          onClick={() =>
+            run(() => api.put(`/api/admin/products/${p.id}/kit`, {
+              items: [...lines(required).map((n) => ({ name: { uk: n }, isRequired: true })), ...lines(optional).map((n) => ({ name: { uk: n }, isRequired: false }))],
+            }), "Комплектацію збережено")
+          }
+        >
+          Зберегти комплектацію
+        </Button>
+      </Card>
+    </Section>
+  );
+}
+
+const UNIT_STATE: Record<string, string> = {
+  AVAILABLE: "на складі", RESERVED: "відкладено", RENTED: "в оренді", AWAITING_INSPECTION: "огляд", CLEANING: "чистка", REPAIR: "ремонт", DAMAGED: "пошкоджено", RETIRED: "списано",
+};
+
+function UnitsSection({ product: p, run }: { product: ProductFull; run: Run }) {
+  const [variantId, setVariantId] = useState(p.variants[0]?.id ?? "");
+  const [count, setCount] = useState("1");
+  const [prefix, setPrefix] = useState(p.sku.replace(/[^A-Za-z]/g, "").slice(0, 6).toUpperCase() || "UNIT");
+  const [techOk, setTechOk] = useState(false);
+  return (
+    <Section title={`Екземпляри (${p.units.length})`}>
+      <Card className="space-y-3">
+        {p.units.length === 0 && <p className="text-sm text-hint">Ще немає фізичних екземплярів — без них костюм не можна забронювати.</p>}
+        {p.units.map((u) => (
+          <Row
+            key={u.id}
+            label={`${u.inventoryNumber} · ${u.variant.sizeLabel}`}
+            value={<span className="text-sm">{UNIT_STATE[u.state]}{p.isInflatable ? ` · техстан ${u.techStatus === "OK" ? "✅" : "⚠️"}` : ""}</span>}
+          />
+        ))}
+        <div className="grid grid-cols-3 gap-2">
+          <select value={variantId} onChange={(e) => setVariantId(e.target.value)} className="rounded-2xl border border-line bg-bg px-3 py-3 text-[16px]">
+            {p.variants.map((v) => <option key={v.id} value={v.id}>{v.sizeLabel}</option>)}
+          </select>
+          <TextInput inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value)} placeholder="К-сть" />
+          <TextInput value={prefix} onChange={(e) => setPrefix(e.target.value.toUpperCase())} placeholder="Префікс" />
+        </div>
+        {p.isInflatable && (
+          <label className="flex items-center gap-3 px-1 text-sm">
+            <input type="checkbox" className="h-5 w-5 accent-[var(--brand)]" checked={techOk} onChange={(e) => setTechOk(e.target.checked)} />
+            Вентилятор і батарею перевірено — можна бронювати
+          </label>
+        )}
+        <Button
+          variant="secondary"
+          block
+          disabled={!variantId || !/^\d+$/.test(count) || !/^[A-Z]{2,10}$/.test(prefix)}
+          onClick={() => run(() => api.post(`/api/admin/products/${p.id}/units`, { variantId, count: Number(count), prefix, techOk }), "Екземпляри додано")}
+        >
+          Додати екземпляри ({prefix}-001…)
+        </Button>
+      </Card>
+    </Section>
+  );
+}
+
+function PhotosSection({ product: p, run }: { product: ProductFull; run: Run }) {
+  const [uploading, setUploading] = useState(false);
+  const order = (ids: string[]) => run(() => api.post(`/api/admin/products/${p.id}/photos`, { action: "order", photoIds: ids }), "Порядок збережено");
+  const move = (i: number, d: -1 | 1) => {
+    const ids = p.photos.map((x) => x.id);
+    const j = i + d;
+    if (j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j]!, ids[i]!];
+    return order(ids);
+  };
+  const upload = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setUploading(true);
+    await run(async () => {
+      for (const file of Array.from(files)) {
+        const data = new FormData();
+        data.set("file", file);
+        await api.upload(`/api/admin/products/${p.id}/photos`, data);
+      }
+    }, "Фото завантажено");
+    setUploading(false);
+  };
+  return (
+    <Section title={`Фото (${p.photos.length})`}>
+      <Card className="space-y-3">
+        <div className="grid grid-cols-3 gap-2">
+          {p.photos.map((ph, i) => (
+            <div key={ph.id} className="space-y-1">
+              <div className="relative">
+                <Photo url={ph.url} alt="" className="aspect-[3/4] w-full rounded-2xl" />
+                {ph.isCover && <span className="absolute left-1 top-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold text-white">обкладинка</span>}
+              </div>
+              <div className="flex justify-between text-sm">
+                <button type="button" className="px-2 text-accent disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)}>◀</button>
+                {!ph.isCover && (
+                  <button type="button" className="text-xs text-accent" onClick={() => run(() => api.post(`/api/admin/products/${p.id}/photos`, { action: "cover", photoId: ph.id }), "Обкладинку змінено")}>
+                    обкладинка
+                  </button>
+                )}
+                <button type="button" className="px-2 text-accent disabled:opacity-30" disabled={i === p.photos.length - 1} onClick={() => move(i, 1)}>▶</button>
+              </div>
+            </div>
+          ))}
+        </div>
+        <label className={cx("flex min-h-11 cursor-pointer items-center justify-center rounded-2xl bg-accent-soft font-semibold text-accent", uploading && "opacity-50")}>
+          {uploading ? "Завантажуємо…" : "📷 Додати фото"}
+          <input type="file" accept="image/jpeg,image/png,image/webp,image/heic" multiple hidden disabled={uploading} onChange={(e) => upload(e.target.files)} />
+        </label>
+        <p className="text-xs text-hint">Оригінали зберігаються завжди. ІІ-обробку фону підключимо на етапі 7.</p>
+      </Card>
+    </Section>
+  );
+}

@@ -38,7 +38,8 @@ export async function setupBots(log: (msg: string) => void = console.log): Promi
       { command: "menu", description: "Меню" },
       { command: "logout", description: "Вийти" },
     ]);
-    log(`Admin bot @${me.username}: webhook and commands are set.`);
+    await admin.setChatMenuButton("Панель", `${base}/admin`);
+    log(`Admin bot @${me.username}: webhook, commands and the panel button are set.`);
   } else {
     log("TELEGRAM_ADMIN_BOT_TOKEN is not set: admin bot skipped.");
   }
