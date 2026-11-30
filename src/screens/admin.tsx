@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { api, ApiError } from "@/client/api";
@@ -333,7 +333,7 @@ function CatalogBody() {
   return (
     <div className="space-y-4">
       <Link href="/admin/catalog/new" className="block"><Button block>➕ Новий костюм</Button></Link>
-      <Link href="/admin/categories" className="block"><Button block variant="secondary">🏷 Категорії · ціни за кількість</Button></Link>
+      <Link href="/admin/categories" className="block"><Button block variant="secondary">🏷 Категорії</Button></Link>
       {query.error && <ErrorState onRetry={query.reload} />}
       {query.loading && <Skeleton className="h-40" />}
       {query.data?.products.length === 0 && <EmptyState title="Каталог порожній" text="Додайте перший костюм." />}
@@ -356,6 +356,10 @@ function CatalogBody() {
   );
 }
 
+type QuantityRow = { quantity: string; price: string };
+/** Rows the owner actually filled in (a fully empty row is ignored). */
+const filledRows = (rows: QuantityRow[]) => rows.filter((r) => r.quantity.trim() !== "" || r.price.trim() !== "");
+
 const productSchema = z
   .object({
     nameUk: z.string().trim().min(2, "Вкажіть назву"),
@@ -374,6 +378,19 @@ const productSchema = z
     purchaseCost: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/).optional(),
     isRecommended: z.boolean(),
     sizes: z.string().optional(),
+    /** «Чим більше — тим вигідніше» (D-060): 2, 3, 4… of this costume; 1 piece = dayPrice. */
+    quantityRows: z.array(z.object({ quantity: z.string(), price: z.string() })),
+  })
+  .superRefine((v, ctx) => {
+    const rows = filledRows(v.quantityRows);
+    const bad = rows.some((r) => {
+      const q = Number(r.quantity.trim());
+      return !/^\d+$/.test(r.quantity.trim()) || q < 2 || q > 100 || !/^\d+([.,]\d{1,2})?$/.test(r.price.trim()) || (toKopecks(r.price) ?? 0) < 1;
+    });
+    if (bad) ctx.addIssue({ code: "custom", path: ["quantityRows"], message: "Кількість — від 2 до 100, ціна — сума більше 0 грн" });
+    else if (new Set(rows.map((r) => Number(r.quantity))).size !== rows.length) {
+      ctx.addIssue({ code: "custom", path: ["quantityRows"], message: "Однакова кількість у двох рядках" });
+    }
   });
 type ProductForm = z.infer<typeof productSchema>;
 
@@ -381,6 +398,7 @@ type ProductFull = {
   id: string; sku: string; slug: string; status: string; kind: "COSTUME" | "ACCESSORY"; isInflatable: boolean; name: { uk?: string };
   description: { uk?: string } | null; careInstructions: { uk?: string } | null; color: string | null; categoryId: string | null;
   dayPrice: number; extraDayPrice: number | null; deposit: number; minDays: number | null; maxDays: number | null; purchaseCost: number | null; isRecommended: boolean;
+  quantityPrices: Array<{ quantity: number; dayPrice: number }>;
   variants: Array<{ id: string; sizeLabel: string; heightMinCm: number | null; heightMaxCm: number | null; isActive: boolean }>;
   kitComponents: Array<{ name: { uk?: string }; isRequired: boolean; quantity: number }>;
   units: Array<{ id: string; inventoryNumber: string; state: string; techStatus: string; variant: { sizeLabel: string } }>;
@@ -400,6 +418,7 @@ function toPayload(v: ProductForm) {
     dayPrice: toKopecks(v.dayPrice)!,
     extraDayPrice: toKopecks(v.extraDayPrice),
     deposit: toKopecks(v.deposit)!,
+    quantityPrices: filledRows(v.quantityRows).map((r) => ({ quantity: Number(r.quantity), dayPrice: toKopecks(r.price)! })),
     minDays: v.minDays ? Number(v.minDays) : undefined,
     maxDays: v.maxDays ? Number(v.maxDays) : undefined,
     purchaseCost: toKopecks(v.purchaseCost),
@@ -410,17 +429,50 @@ function toPayload(v: ProductForm) {
 function ProductFields({ form, categories, creating }: { form: ReturnType<typeof useForm<ProductForm>>; categories: Array<{ id: string; name: unknown }>; creating: boolean }) {
   const { locale } = useApp();
   const e = form.formState.errors;
+  const rows = useFieldArray({ control: form.control, name: "quantityRows" });
+  const dayPrice = useWatch({ control: form.control, name: "dayPrice" });
+  const addRow = () => {
+    const taken = form.getValues("quantityRows").map((r) => Number(r.quantity)).filter((n) => Number.isInteger(n));
+    rows.append({ quantity: String(Math.max(1, ...taken) + 1), price: "" }, { shouldFocus: false });
+  };
   return (
     <Card className="space-y-3">
       <Field label="Назва" error={e.nameUk?.message}><TextInput {...form.register("nameUk")} placeholder="Надувний динозавр" /></Field>
       <Field label="SKU (артикул)" error={e.sku?.message}><TextInput {...form.register("sku")} placeholder="DINO-01" disabled={!creating} /></Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Ціна за добу, грн" error={e.dayPrice?.message}><TextInput inputMode="decimal" {...form.register("dayPrice")} /></Field>
-        <Field label="Застава, грн" error={e.deposit?.message}><TextInput inputMode="decimal" {...form.register("deposit")} /></Field>
+        <Field label="Застава за 1 шт., грн" error={e.deposit?.message}><TextInput inputMode="decimal" {...form.register("deposit")} /></Field>
         <Field label="Наступні доби, грн" error={e.extraDayPrice?.message}><TextInput inputMode="decimal" placeholder="як перша" {...form.register("extraDayPrice")} /></Field>
         <Field label="Закупівля, грн"><TextInput inputMode="decimal" {...form.register("purchaseCost")} /></Field>
         <Field label="Мін. діб"><TextInput inputMode="numeric" {...form.register("minDays")} /></Field>
         <Field label="Макс. діб"><TextInput inputMode="numeric" {...form.register("maxDays")} /></Field>
+      </div>
+      <div className="space-y-2 pt-1">
+        <p className="px-1 font-semibold">Чим більше — тим вигідніше</p>
+        <p className="px-1 text-xs text-hint">
+          Ціна за добу разом за кілька таких костюмів в одному бронюванні. 1 шт. — це «Ціна за добу» вище. Якщо
+          костюмів більше, ніж у таблиці, — діє останній рядок, а кожен наступний костюм за звичайною ціною. Застава —
+          за кожен костюм окремо. Порожня таблиця — без знижки.
+        </p>
+        <div className="grid grid-cols-[1fr_1.4fr_2.25rem] gap-2 px-1 text-sm font-medium text-hint">
+          <span>Кількість, шт.</span>
+          <span>Разом за добу, грн</span>
+        </div>
+        <div className="grid grid-cols-[1fr_1.4fr_2.25rem] items-center gap-2 text-[16px] text-hint">
+          <span className="rounded-2xl border border-dashed border-line px-4 py-3">1</span>
+          <span className="rounded-2xl border border-dashed border-line px-4 py-3 tabular-nums">{dayPrice?.trim() || "—"}</span>
+        </div>
+        {rows.fields.map((f, i) => (
+          <div key={f.id} className="grid grid-cols-[1fr_1.4fr_2.25rem] items-center gap-2">
+            <TextInput aria-label="Кількість, шт." inputMode="numeric" {...form.register(`quantityRows.${i}.quantity`)} />
+            <TextInput aria-label="Ціна за добу разом, грн" inputMode="decimal" {...form.register(`quantityRows.${i}.price`)} />
+            <button type="button" aria-label="Видалити рядок" className="h-11 text-danger" onClick={() => rows.remove(i)}>✕</button>
+          </div>
+        ))}
+        {(e.quantityRows?.message || e.quantityRows?.root?.message) && (
+          <p className="px-1 text-xs text-danger">{e.quantityRows?.message ?? e.quantityRows?.root?.message}</p>
+        )}
+        <Button type="button" variant="secondary" block onClick={addRow}>+ Додати рядок</Button>
       </div>
       {creating && (
         <Field label="Розміри через кому" error={e.sizes?.message}><TextInput {...form.register("sizes")} placeholder="S, M, L  або  Один розмір" /></Field>
@@ -462,7 +514,7 @@ function NewProductBody() {
   const categories = useFetch<{ categories: Array<{ id: string; name: unknown }> }>(me?.can.catalog ? "/api/admin/categories" : null);
   const form = useForm<ProductForm>({
     resolver: zodResolver(productSchema),
-    defaultValues: { kind: "COSTUME", isInflatable: false, isRecommended: false, sizes: "Один розмір" },
+    defaultValues: { kind: "COSTUME", isInflatable: false, isRecommended: false, sizes: "Один розмір", quantityRows: [] },
   });
   if (!me) return null;
   const submit = form.handleSubmit(async (v) => {
@@ -531,6 +583,7 @@ function ProductEditor({ product: p, categories, reload }: { product: ProductFul
       dayPrice: uah(p.dayPrice), extraDayPrice: uah(p.extraDayPrice), deposit: uah(p.deposit),
       minDays: p.minDays ? String(p.minDays) : "", maxDays: p.maxDays ? String(p.maxDays) : "",
       purchaseCost: uah(p.purchaseCost), isRecommended: p.isRecommended,
+      quantityRows: p.quantityPrices.map((r) => ({ quantity: String(r.quantity), price: uah(r.dayPrice) })),
     },
   });
   const save = form.handleSubmit((v) => {

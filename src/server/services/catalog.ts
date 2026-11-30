@@ -20,7 +20,10 @@ function uniqueToConflict(error: unknown, what: string): never {
   throw error;
 }
 
-/** «Чим більше — тим вигідніше» (D-060): up to 30 rows «N costumes → total price per day», one per N, N ≥ 2. */
+/**
+ * «Чим більше — тим вигідніше» (D-060): up to 30 rows «N of this costume → total price per day», one per N.
+ * N ≥ 2: one costume is the card's dayPrice.
+ */
 export const quantityPricesInput = z
   .array(z.object({ quantity: z.int().min(2).max(100), dayPrice: z.int().min(1).max(100_000_000) }))
   .max(30)
@@ -34,7 +37,6 @@ export const createCategoryInput = z.object({
   parentId: z.uuid().optional(),
   sortOrder: z.int().default(0),
   isPublished: z.boolean().default(false),
-  quantityPrices: quantityPricesInput.optional(),
 });
 
 export async function createCategory(actor: Actor, raw: z.input<typeof createCategoryInput>) {
@@ -47,7 +49,7 @@ export async function createCategory(actor: Actor, raw: z.input<typeof createCat
     try {
       return await withTransaction(async (tx) => {
         const category = await tx.category.create({
-          data: { ...input, slug: candidate, quantityPrices: input.quantityPrices ?? [] },
+          data: { ...input, slug: candidate },
         });
         await audit(tx, actor, "category.create", { type: "Category", id: category.id });
         return category;
@@ -63,10 +65,9 @@ export const updateCategoryInput = z.object({
   name: localized.optional(),
   isPublished: z.boolean().optional(),
   sortOrder: z.int().optional(),
-  quantityPrices: quantityPricesInput.optional(),
 });
 
-/** Owner edits a category: name, publication, quantity prices (D-060). */
+/** Owner edits a category: name, publication, order. */
 export async function updateCategory(actor: Actor, raw: z.input<typeof updateCategoryInput>) {
   const { categoryId, ...data } = parseInput(updateCategoryInput, raw);
   await authorize(actor, Permission.CATALOG_MANAGE, "category.update");
@@ -74,7 +75,7 @@ export async function updateCategory(actor: Actor, raw: z.input<typeof updateCat
     const exists = await tx.category.findUnique({ where: { id: categoryId }, select: { id: true } });
     if (!exists) throw new DomainError("NOT_FOUND", "Category not found");
     const category = await tx.category.update({ where: { id: categoryId }, data });
-    await audit(tx, actor, "category.update", { type: "Category", id: categoryId }, data.quantityPrices ? { quantityPrices: data.quantityPrices } : undefined);
+    await audit(tx, actor, "category.update", { type: "Category", id: categoryId }, data);
     return category;
   });
 }
@@ -106,6 +107,8 @@ const productFields = {
   careInstructions: localized.optional(),
   dayPrice: kopecks,
   extraDayPrice: kopecks.optional(),
+  /** «Чим більше — тим вигідніше» (D-060): 2, 3, 4… of this costume; 1 piece = dayPrice. */
+  quantityPrices: quantityPricesInput.optional(),
   deposit: kopecks,
   minDays: z.int().min(1).optional(),
   maxDays: z.int().min(1).optional(),

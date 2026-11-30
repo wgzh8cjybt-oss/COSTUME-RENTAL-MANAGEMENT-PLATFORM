@@ -106,13 +106,13 @@ export async function changeBookingDates(actor: Actor, raw: z.input<typeof chang
       throw new DomainError("UNAVAILABLE", "Units are not available for the new dates", { lines: unavailable });
     }
 
-    // Booking-time prices: the slot prices and the quantity tables from the price snapshot (D-060).
+    // Booking-time prices: the slot prices and each costume's quantity table from the price snapshot (D-060).
     const snapshotGroups = snapshotQuantityGroups(booking.pricingSnapshot);
     const unitPrices: UnitPrice[] = slots.map(({ slot, item }) => {
-      const tiers = item.product.categoryId ? snapshotGroups.get(item.product.categoryId) : undefined;
+      const tiers = snapshotGroups.get(item.productId);
       return {
         dayPrice: slot.dayPrice, extraDayPrice: slot.extraDayPrice, deposit: slot.depositAmount,
-        quantityGroup: tiers && item.product.categoryId ? { key: item.product.categoryId, tiers } : null,
+        quantityGroup: tiers ? { key: item.productId, tiers } : null,
       };
     });
     const quote = buildQuote({ days, units: unitPrices, rental: settings.rental, deliveryAmount: booking.deliveryAmount });

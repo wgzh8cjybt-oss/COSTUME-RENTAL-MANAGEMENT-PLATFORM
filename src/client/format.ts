@@ -1,10 +1,11 @@
 import type { Locale } from "@/i18n/dictionaries";
 
-const money = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 2 });
+const money = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 0 });
+const moneyWithKopecks = new Intl.NumberFormat("uk-UA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/** 160000 kopecks → "1 600 ₴" */
+/** 160000 kopecks → "1 600 ₴"; 295050 → "2 950,50 ₴" (kopecks shown only when there are any). */
 export function formatMoney(kopecks: number): string {
-  return `${money.format(kopecks / 100)} ₴`;
+  return `${(kopecks % 100 === 0 ? money : moneyWithKopecks).format(kopecks / 100)} ₴`;
 }
 
 /** "2026-12-20" → "20.12.2026" */

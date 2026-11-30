@@ -31,7 +31,7 @@ export function billableDays(mode: RentalDayMode, period: RentalPeriod): number 
 
 /** «Чим більше — тим вигідніше» (D-060): total price per day for N costumes of one category. */
 export type QuantityTier = { quantity: number; dayPrice: Kopecks };
-/** Costumes of the same category in one booking count together (key = category id). */
+/** Identical costumes in one booking count together (key = product id); different costumes are not summed. */
 export type QuantityGroup = { key: string; tiers: QuantityTier[] };
 
 export type UnitPrice = { dayPrice: Kopecks; extraDayPrice: Kopecks | null; deposit: Kopecks; quantityGroup?: QuantityGroup | null };
@@ -48,13 +48,13 @@ export function parseQuantityTiers(json: unknown): QuantityTier[] {
   return [...rows].map(([quantity, dayPrice]) => ({ quantity, dayPrice })).sort((a, b) => a.quantity - b.quantity);
 }
 
-/** Group of a product: its category, when the owner filled in a quantity table for it. */
-export function quantityGroupOf(product: { category?: { id: string; quantityPrices: unknown } | null }): QuantityGroup | null {
-  const tiers = parseQuantityTiers(product.category?.quantityPrices);
-  return product.category && tiers.length ? { key: product.category.id, tiers } : null;
+/** Group of a costume: the costume itself, when the owner filled in its quantity table (D-060). */
+export function quantityGroupOf(product: { id: string; quantityPrices: unknown }): QuantityGroup | null {
+  const tiers = parseQuantityTiers(product.quantityPrices);
+  return tiers.length ? { key: product.id, tiers } : null;
 }
 
-/** Quantity tables as they were at booking time (price snapshot), by category id — for date changes. */
+/** Quantity tables as they were at booking time (price snapshot), by product id — for date changes. */
 export function snapshotQuantityGroups(snapshot: unknown): Map<string, QuantityTier[]> {
   const list = (snapshot as { quantityDiscounts?: Array<{ key?: unknown; tiers?: unknown }> } | null)?.quantityDiscounts;
   const map = new Map<string, QuantityTier[]>();

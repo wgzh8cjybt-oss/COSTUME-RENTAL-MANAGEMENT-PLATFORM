@@ -103,7 +103,7 @@ export async function getProductBySlug(slug: string) {
   const p = await db.product.findFirst({
     where: { slug, status: "PUBLISHED" },
     include: {
-      category: { select: { slug: true, name: true, quantityPrices: true } },
+      category: { select: { slug: true, name: true } },
       variants: { where: { isActive: true }, orderBy: { sortOrder: "asc" } },
       kitComponents: { orderBy: { sortOrder: "asc" } },
       attributeValues: { include: { attribute: true } },
@@ -125,9 +125,9 @@ export async function getProductBySlug(slug: string) {
     description: p.description,
     color: p.color,
     careInstructions: p.careInstructions,
-    category: p.category ? { slug: p.category.slug, name: p.category.name } : null,
-    /** «Чим більше — тим вигідніше» (D-060): the owner's table for this costume's category. */
-    quantityPrices: parseQuantityTiers(p.category?.quantityPrices),
+    category: p.category,
+    /** «Чим більше — тим вигідніше» (D-060): this costume's table from 2 pieces; 1 piece = dayPrice. */
+    quantityPrices: parseQuantityTiers(p.quantityPrices),
     dayPrice: p.dayPrice,
     extraDayPrice: p.extraDayPrice,
     deposit: p.deposit,

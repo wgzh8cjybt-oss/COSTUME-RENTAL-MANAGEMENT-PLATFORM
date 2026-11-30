@@ -14,12 +14,10 @@ export function percentOf(amount: Kopecks, percent: number): Kopecks {
   return Math.sign(raw) * Math.round(Math.abs(raw));
 }
 
-const uahFormatter = new Intl.NumberFormat("uk-UA", {
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 2,
-});
+const uahWhole = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 0 });
+const uahWithKopecks = new Intl.NumberFormat("uk-UA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/** 160000 → "1 600 ₴" (uk-UA grouping). */
+/** 160000 → "1 600 ₴"; 295050 → "2 950,50 ₴" (uk-UA grouping; kopecks shown only when there are any). */
 export function formatUAH(amount: Kopecks): string {
-  return `${uahFormatter.format(amount / 100)} ₴`;
+  return `${(amount % 100 === 0 ? uahWhole : uahWithKopecks).format(amount / 100)} ₴`;
 }

@@ -104,8 +104,7 @@ export function buildPeriod(input: {
   return { method: "NOVA_POSHTA", startDate: input.startDate!, endDate: input.endDate! };
 }
 
-/** The category carries the owner's quantity table (D-060). */
-type VariantWithProduct = ProductVariant & { product: Product & { category?: { id: string; quantityPrices: unknown } | null } };
+type VariantWithProduct = ProductVariant & { product: Product };
 
 export type BookingLine = { variant: VariantWithProduct; quantity: number };
 
@@ -119,7 +118,7 @@ export async function loadLines(
   for (const i of items) merged.set(i.variantId, (merged.get(i.variantId) ?? 0) + i.quantity);
   const variants = await db.productVariant.findMany({
     where: { id: { in: [...merged.keys()] } },
-    include: { product: { include: { category: { select: { id: true, quantityPrices: true } } } } },
+    include: { product: true },
   });
   const lines: BookingLine[] = [];
   for (const [variantId, quantity] of merged) {

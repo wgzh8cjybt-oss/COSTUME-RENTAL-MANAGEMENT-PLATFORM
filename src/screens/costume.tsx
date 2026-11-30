@@ -109,7 +109,7 @@ export function CostumeScreen({ slug }: { slug: string }) {
         <div className="mt-4 rounded-3xl bg-accent-soft p-4">
           <p className="font-semibold text-accent">{t("costume.quantityTitle")}</p>
           <ul className="mt-2 space-y-1 text-[15px]">
-            {product.quantityPrices.map((r) => (
+            {[{ quantity: 1, dayPrice: product.dayPrice }, ...product.quantityPrices].map((r) => (
               <li key={r.quantity} className="flex justify-between">
                 <span>{r.quantity} {t("costume.quantityPcs")}</span>
                 <span className="font-semibold tabular-nums">{formatMoney(r.dayPrice)} {t("common.perDay")}</span>
@@ -117,7 +117,7 @@ export function CostumeScreen({ slug }: { slug: string }) {
             ))}
           </ul>
           <p className="mt-2 text-xs text-hint">
-            {t("costume.quantityNote").replace("{category}", product.category ? pick(product.category.name, locale) : "")}
+            {t("costume.quantityNote")}
           </p>
         </div>
       )}

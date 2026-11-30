@@ -356,8 +356,8 @@ model Category {
   name                 Json
   sortOrder            Int                   @default(0)
   isPublished          Boolean               @default(false)
-  /// «Чим більше — тим вигідніше» (D-060): [{ quantity, dayPrice }] — total price per day (kopecks) for N
-  /// costumes of this category in one booking, all costumes of the category counted together. Owner-edited.
+  /// Not used since the owner's correction of 30.11 (D-060): the table moved to Product. The column is kept
+  /// (additive-only migrations); its rows were copied to the category's costumes by 20261130150000.
   quantityPrices       Json                  @default("[]")
   createdAt            DateTime              @default(now()) @db.Timestamptz(3)
   updatedAt            DateTime              @updatedAt @db.Timestamptz(3)
@@ -381,6 +381,9 @@ model Product {
   dayPrice          Int
   /// Optional price for each day after the first (kopecks). Null = dayPrice.
   extraDayPrice     Int?
+  /// «Чим більше — тим вигідніше» (D-060): [{ quantity ≥ 2, dayPrice }] — total price per day (kopecks) for
+  /// N of THIS costume in one booking; 1 piece = dayPrice. Different costumes are not summed. Owner-edited.
+  quantityPrices    Json              @default("[]")
   /// Kopecks per physical unit.
   deposit           Int
   minDays           Int?

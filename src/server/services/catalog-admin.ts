@@ -50,6 +50,7 @@ export async function getProductForAdmin(actor: Actor, productId: string) {
   if (!p) throw new DomainError("NOT_FOUND", "Product not found");
   return {
     ...p,
+    quantityPrices: parseQuantityTiers(p.quantityPrices),
     photos: p.photos.map((ph) => ({
       id: ph.id, isCover: ph.isCover, sortOrder: ph.sortOrder, processingStatus: ph.processingStatus, approvalStatus: ph.approvalStatus,
       url: mediaUrl(ph.originalAsset.storageKey),
@@ -78,13 +79,11 @@ export async function listCategoriesForAdmin(actor: Actor) {
   await authorize(actor, Permission.CATALOG_MANAGE, "admin.categories");
   const rows = await getPrisma().category.findMany({
     orderBy: [{ sortOrder: "asc" }, { slug: "asc" }],
-    include: { _count: { select: { products: true } }, products: { select: { dayPrice: true } } },
+    include: { _count: { select: { products: true } } },
   });
-  return rows.map(({ _count, products, ...c }) => ({
-    ...c,
-    quantityPrices: parseQuantityTiers(c.quantityPrices),
-    products: _count.products,
-    /** Distinct card prices of the category's costumes: the panel warns when they differ (D-060). */
-    dayPrices: [...new Set(products.map((p) => p.dayPrice))].sort((a, b) => a - b),
-  }));
+  // The old category table (unused since D-060 was corrected) is not sent to the panel.
+  return rows.map(({ _count, quantityPrices: _unused, ...c }) => {
+    void _unused;
+    return { ...c, products: _count.products };
+  });
 }
