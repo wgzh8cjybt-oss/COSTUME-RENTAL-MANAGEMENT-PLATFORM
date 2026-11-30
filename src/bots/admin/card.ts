@@ -1,6 +1,7 @@
 import type { BookingStatus } from "@/generated/prisma/enums";
 import { dbDateToLocal, formatDate, formatDateTime } from "@/lib/dates";
 import { formatUAH } from "@/lib/money";
+import { dobyUk } from "@/lib/plural";
 import { manualPricesOf } from "@/server/services/booking/changes";
 import { translate, type MessageKey } from "@/i18n/dictionaries";
 import type { Actor } from "@/server/auth/actor";
@@ -55,7 +56,7 @@ export function renderCard({ booking: b, balances, canSeeFinance }: AdminBooking
   lines.push(`<b>${escapeHtml(b.number)}</b> · ${uk(`status.${b.status}`)}`);
   const username = b.customer.username ? ` (@${escapeHtml(b.customer.username)})` : "";
   lines.push(`👤 ${escapeHtml(b.contactName)} · ${escapeHtml(b.contactPhone)}${username}`);
-  lines.push(`🗓 ${period(b)} (${b.billableDays} діб)`);
+  lines.push(`🗓 ${period(b)} (${b.billableDays} ${dobyUk(b.billableDays)})`);
   if (b.deliveryMethod === "PICKUP") {
     lines.push(`📦 Самовивіз${b.delivery?.pickupAddress ? `: ${escapeHtml(b.delivery.pickupAddress)}` : ""}`);
   } else {
@@ -123,6 +124,7 @@ export function cardButtons({ booking: b, balances }: AdminBooking, actor: Actor
       { text: "✋ Утримати", callback_data: `a:depw:${id}` },
     ]);
   }
+  if (open && hasPermission(actor, Permission.FINANCE)) rows.push([{ text: "✏️ Змінити ціни", callback_data: `a:prc:${id}` }]);
   if (canTransition(status, "CANCELLED", b.deliveryMethod)) rows.push([{ text: "❌ Скасувати бронювання", callback_data: `a:cncl:${id}` }]);
   rows.push([{ text: "🔄 Оновити", callback_data: `bk:${id}` }]);
   return { inline_keyboard: rows };

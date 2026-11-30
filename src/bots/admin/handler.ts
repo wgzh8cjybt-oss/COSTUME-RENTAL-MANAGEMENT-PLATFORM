@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { StaffUser } from "@/generated/prisma/client";
 import { formatDateTime, isLocalDateTime, kyivLocalToInstant } from "@/lib/dates";
 import { formatUAH } from "@/lib/money";
+import { dobyUk } from "@/lib/plural";
 import { translate, type MessageKey } from "@/i18n/dictionaries";
 import { getPrisma } from "@/server/db/client";
 import type { Actor } from "@/server/auth/actor";
@@ -26,7 +27,7 @@ import {
   type BookingGroup,
 } from "@/server/services/admin-queries";
 import { findCandidateUnitIds } from "@/server/services/availability";
-import { cancelBooking, changeBookingDates, changeBookingItems, reassignUnit, transitionBooking } from "@/server/services/booking";
+import { cancelBooking, changeBookingDates, changeBookingItems, changeBookingPrices, reassignUnit, transitionBooking } from "@/server/services/booking";
 import { addWaybill, updatePickupDetails } from "@/server/services/delivery";
 import { claimInboundEvent } from "@/server/services/inbound-events";
 import { completeMaintenance } from "@/server/services/inventory";
@@ -306,6 +307,10 @@ async function onText(text: string, state: AdminState, actor: Actor, ui: Ui) {
       });
     case "cancelReason":
       return askCancelConfirm(state.bookingId, text.slice(0, 500), ui);
+    case "pricesAmount":
+      return afterPriceAmount(text, state, actor, ui);
+    case "pricesReason":
+      return askPricesConfirm(text, state, ui);
     case "ttn":
       await addWaybill(actor, { bookingId: state.bookingId, direction: state.direction, number: text.replace(/\s/g, "") });
       await clearState(ui.chatId);
@@ -391,7 +396,11 @@ async function onCallback(data: string, actor: Actor, staff: StaffUser, ui: Ui) 
     case "pm":
       if (state?.step === "method") return executeMoney(state, a as "CASH" | "CARD_TRANSFER" | "OTHER", actor, ui);
       return;
+    case "pr":
+      if (state?.step === "pricesWhat" && (a === "day" || a === "rent" || a === "dep")) return askPriceAmount(state, a, ui);
+      return;
     case "ok":
+      if (a === "prices" && state?.step === "confirmPrices") return applyPrices(state, actor, ui);
       if (a === "withhold" && state?.step === "confirmWithhold") {
         await withholdDeposit(actor, { bookingId: state.bookingId, amount: state.amount, reason: state.reason, idempotencyKey: state.opId });
         await clearState(ui.chatId);
@@ -514,6 +523,23 @@ async function onAction(action: string, bookingId: string, actor: Actor, ui: Ui)
       await setState(ui.chatId, { step: "amount", op: action, bookingId, opId, suggested: balances.depositHeld });
       const title = action === "depr" ? "💸 Повернення застави" : "✋ Утримання із застави";
       return askAmount(`${title} (на руках ${formatUAH(balances.depositHeld)}). Вкажіть суму (грн):`, balances.depositHeld, ui);
+    }
+    case "prc": {
+      if (!hasPermission(actor, Permission.FINANCE)) throw new DomainError("FORBIDDEN", "finance");
+      const draft = { bookingId, days: booking.billableDays, rent: booking.rentAmount, deposit: booking.depositAmount, total: booking.totalDue };
+      await setState(ui.chatId, { step: "pricesWhat", ...draft });
+      return ui.send(
+        `✏️ Ціни бронювання <b>${escapeHtml(booking.number)}</b> · ${draft.days} ${dobyUk(draft.days)}\n` +
+          `Оренда: <b>${formatUAH(draft.rent)}</b> (${formatUAH(Math.round(draft.rent / draft.days))} за добу)\n` +
+          `Застава: <b>${formatUAH(draft.deposit)}</b>\n\nЩо змінюємо?`,
+        {
+          inline_keyboard: [
+            [{ text: "Ціна за добу", callback_data: "pr:day" }, { text: "Оренда разом", callback_data: "pr:rent" }],
+            [{ text: "Застава", callback_data: "pr:dep" }],
+            CANCEL_ROW,
+          ],
+        },
+      );
     }
     case "cncl":
       await setState(ui.chatId, { step: "cancelReason", bookingId });
@@ -675,6 +701,78 @@ async function executeMoney(state: Extract<AdminState, { step: "method" }>, meth
   return showCard(state.bookingId, actor, ui, false);
 }
 
+// ───────────────────────────── Prices of an order (D-061) ─────────────────────────────
+
+type PricesState<S extends AdminState["step"]> = Extract<AdminState, { step: S }>;
+
+async function askPriceAmount(state: PricesState<"pricesWhat">, field: "day" | "rent" | "dep", ui: Ui) {
+  const { step: _s, ...draft } = state;
+  void _s;
+  await setState(ui.chatId, { step: "pricesAmount", field, ...draft });
+  const ask = {
+    day: "Нова ціна за добу за все замовлення, грн (наприклад 600 або 600,50):",
+    rent: `Нова сума оренди за ${draft.days} ${dobyUk(draft.days, true)}, грн:`,
+    dep: "Нова застава за все замовлення, грн (0 — без застави):",
+  }[field];
+  return ui.send(ask, { inline_keyboard: [CANCEL_ROW] });
+}
+
+async function afterPriceAmount(text: string, state: PricesState<"pricesAmount">, actor: Actor, ui: Ui) {
+  const zero = state.field === "dep" && /^\s*0+([.,]0{1,2})?\s*(грн\.?|₴)?\s*$/i.test(text);
+  const amount = zero ? 0 : parseAmount(text);
+  if (amount === null) return ui.send("Вкажіть суму числом, наприклад 1200 або 1200,50:", { inline_keyboard: [CANCEL_ROW] });
+  const { step: _s, field, ...draft } = state;
+  void _s;
+  const newRent = field === "day" ? amount * draft.days : field === "rent" ? amount : draft.rent;
+  const newDeposit = field === "dep" ? amount : draft.deposit;
+  if (newRent === draft.rent && newDeposit === draft.deposit) {
+    await clearState(ui.chatId);
+    await ui.send("Сума та сама — нічого не змінюємо.");
+    return showCard(draft.bookingId, actor, ui, false);
+  }
+  await setState(ui.chatId, { step: "pricesReason", ...draft, newRent, newDeposit });
+  return ui.send("Причина зміни (бачить лише команда), наприклад «знижка постійному клієнту»:", { inline_keyboard: [CANCEL_ROW] });
+}
+
+async function askPricesConfirm(text: string, state: PricesState<"pricesReason">, ui: Ui) {
+  const reason = text.trim().slice(0, 500);
+  if (reason.length < 3) return ui.send("Напишіть причину хоча б кількома словами:", { inline_keyboard: [CANCEL_ROW] });
+  const { step: _s, ...rest } = state;
+  void _s;
+  await setState(ui.chatId, { step: "confirmPrices", ...rest, reason });
+  const line = (label: string, from: number, to: number, extra = "") =>
+    from === to ? `${label}: ${formatUAH(from)} (без змін)` : `${label}: ${formatUAH(from)} → <b>${formatUAH(to)}</b>${extra}`;
+  const total = state.total - state.rent + state.newRent - state.deposit + state.newDeposit;
+  const perDay = ` (${formatUAH(Math.round(state.newRent / state.days))} за добу)`;
+  return ui.send(
+    [
+      "Змінити ціни бронювання?",
+      line("Оренда", state.rent, state.newRent, perDay),
+      line("Застава", state.deposit, state.newDeposit),
+      line("Разом", state.total, total),
+      `Причина: ${escapeHtml(reason)}`,
+      "Клієнт отримає сповіщення.",
+    ].join("\n"),
+    { inline_keyboard: [[{ text: "✅ Так, змінити", callback_data: "ok:prices" }], CANCEL_ROW] },
+  );
+}
+
+async function applyPrices(state: PricesState<"confirmPrices">, actor: Actor, ui: Ui) {
+  const res = await changeBookingPrices(actor, {
+    bookingId: state.bookingId,
+    ...(state.newRent !== state.rent ? { rentAmount: state.newRent } : {}),
+    ...(state.newDeposit !== state.deposit ? { depositAmount: state.newDeposit } : {}),
+    reason: state.reason,
+  });
+  await clearState(ui.chatId);
+  await ui.show(
+    res.changed
+      ? `✅ Ціни змінено: оренда ${formatUAH(res.rentAmount)}, застава ${formatUAH(res.depositAmount)}, разом ${formatUAH(res.totalDue)}. Клієнт отримає сповіщення.`
+      : "Ціни вже такі — нічого не змінено.",
+  );
+  return showCard(state.bookingId, actor, ui, false);
+}
+
 async function askCancelConfirm(bookingId: string, reason: string, ui: Ui) {
   await setState(ui.chatId, { step: "confirmCancel", bookingId, reason });
   return ui.send(`Точно скасувати бронювання? Причина: ${escapeHtml(reason)}\nЕкземпляри звільняться, клієнт отримає сповіщення.`, {
@@ -696,7 +794,7 @@ async function applyDates(text: string, state: Extract<AdminState, { step: "date
     : { bookingId: state.bookingId, ...(second ? { startDate: first.date } : {}), endDate: end.date };
   const res = await changeBookingDates(actor, input);
   await clearState(ui.chatId);
-  await ui.send(`🗓 Дати змінено: ${res.billableDays} діб, оренда ${formatUAH(res.rentAmount)} (${res.rentDiff >= 0 ? "+" : "−"}${formatUAH(Math.abs(res.rentDiff))}).`);
+  await ui.send(`🗓 Дати змінено: ${res.billableDays} ${dobyUk(res.billableDays)}, оренда ${formatUAH(res.rentAmount)} (${res.rentDiff >= 0 ? "+" : "−"}${formatUAH(Math.abs(res.rentDiff))}).`);
   return showCard(state.bookingId, actor, ui, false);
 }
 
