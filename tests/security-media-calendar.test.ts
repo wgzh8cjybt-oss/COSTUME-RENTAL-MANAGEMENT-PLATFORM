@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { setImageProcessingOverride } from "@/server/integrations/image-processing";
 import { cancelBooking, transitionBooking } from "@/server/services/booking";
 import { addManualBlock } from "@/server/services/inventory";
 import { getUnitCalendar } from "@/server/services/calendar";
@@ -80,6 +81,10 @@ describe("security and idempotency (SPEC §23)", () => {
 
 describe("photos and AI processing lifecycle (addendum A, #24)", () => {
   beforeEach(resetDb);
+  afterEach(() => setImageProcessingOverride(undefined));
+  // Processing «is set up» from the moment a test asks for it (uploads before that are not auto-queued).
+  const processingOn = () =>
+    setImageProcessingOverride({ providerName: "test", process: async () => ({ bytes: new Uint8Array(), mimeType: "image/png", provider: "test" }) });
 
   const asset = (key: string) => ({ storageKey: key, mimeType: "image/jpeg" as const, sizeBytes: 1000 });
 
@@ -96,6 +101,7 @@ describe("photos and AI processing lifecycle (addendum A, #24)", () => {
     await setCoverPhoto(owner, { photoId: p2.id });
     expect((await getCustomerPhotos(product.id)).map((p) => p.storageKey)).toEqual(["orig/2.jpg", "orig/1.jpg"]);
 
+    processingOn();
     await requestPhotoProcessing(owner, { photoId: p1.id, operations: ["REMOVE_BACKGROUND", "ENHANCE"] }, { now: NOW });
     let claimed = await claimPhotosForProcessing(10, { now: NOW });
     expect(claimed.map((c) => c.id)).toEqual([p1.id]);
@@ -125,6 +131,7 @@ describe("photos and AI processing lifecycle (addendum A, #24)", () => {
       sku: "PH-2", slug: "photo-test-2", name: { uk: "Фото" }, dayPrice: 1, deposit: 1, variants: [{ sizeLabel: "ONE" }],
     });
     const p = await registerProductPhoto(owner, { productId: product.id, asset: asset("orig/a.jpg") });
+    processingOn();
     await requestPhotoProcessing(owner, { photoId: p.id, operations: ["UPSCALE"] }, { now: NOW });
     await claimPhotosForProcessing(1, { now: NOW });
     await failPhotoProcessing({ photoId: p.id, error: "unsupported image", retryable: false }, { now: NOW });

@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { getPrisma } from "@/server/db/client";
 import { withTransaction, type Tx } from "@/server/db/tx";
-import { actorId, type Actor } from "@/server/auth/actor";
+import { actorId, SYSTEM_ACTOR, type Actor } from "@/server/auth/actor";
 import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
+import { imageProcessingStatus } from "@/server/integrations/image-processing";
 import { audit } from "./audit";
 import { parseInput } from "@/server/validation";
 
@@ -13,8 +14,9 @@ import { parseInput } from "@/server/validation";
  * - Processing is asynchronous: NOT_REQUESTED → PENDING → PROCESSING → DONE | FAILED,
  *   with automatic retries (PENDING again with backoff) until MAX_ATTEMPTS.
  * - Customers see the processed version only after the owner APPROVES it; otherwise the original.
- * Upload to S3 happens in the admin bot / owner Mini App (stages 5 / 6B); the worker that calls
- * the provider is stage 7.
+ * - Background removal (D-002) runs on our own server: new uploads are queued automatically when it
+ *   can run here; the worker (src/server/jobs/photo-processor.ts) does the work in the background.
+ * Upload to S3 happens in the owner Mini App (stage 6B).
  */
 export const MAX_PROCESSING_ATTEMPTS = 5;
 const BACKOFF_MINUTES = [1, 5, 15, 60];
@@ -30,10 +32,18 @@ const assetInput = z.object({
 
 export const registerPhotoInput = z.object({ productId: z.uuid(), asset: assetInput });
 
-/** Registers an uploaded original as the last photo of the product; the first one becomes the cover. */
-export async function registerProductPhoto(actor: Actor, raw: z.input<typeof registerPhotoInput>) {
+const BACKGROUND_REMOVAL = { operations: ["REMOVE_BACKGROUND"], background: null };
+/** HEIC (iPhone) cannot be decoded on the server; such photos are shown as uploaded. */
+const processable = (mimeType: string) => mimeType !== "image/heic";
+
+/**
+ * Registers an uploaded original as the last photo of the product; the first one becomes the cover.
+ * When background removal can run here, the photo is queued for it at once (the owner then approves).
+ */
+export async function registerProductPhoto(actor: Actor, raw: z.input<typeof registerPhotoInput>, opts: { now?: Date } = {}) {
   const input = parseInput(registerPhotoInput, raw);
   await authorize(actor, Permission.CATALOG_MANAGE, "photo.register");
+  const autoProcess = processable(input.asset.mimeType) && imageProcessingStatus().available;
   return withTransaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Product" WHERE id = ${input.productId}::uuid FOR UPDATE`;
     const asset = await tx.mediaAsset.create({ data: { ...input.asset, kind: "ORIGINAL", createdById: actorId(actor) } });
@@ -43,9 +53,12 @@ export async function registerProductPhoto(actor: Actor, raw: z.input<typeof reg
       data: {
         productId: input.productId, originalAssetId: asset.id, sortOrder: (last?.sortOrder ?? -1) + 1,
         isCover: hasCover === 0, createdById: actorId(actor),
+        ...(autoProcess
+          ? { processingStatus: "PENDING" as const, processingOperations: BACKGROUND_REMOVAL, nextAttemptAt: opts.now ?? new Date() }
+          : {}),
       },
     });
-    await audit(tx, actor, "photo.register", { type: "Product", id: input.productId }, { photoId: photo.id });
+    await audit(tx, actor, "photo.register", { type: "Product", id: input.productId }, { photoId: photo.id, autoProcess });
     return photo;
   });
 }
@@ -83,19 +96,32 @@ export const requestProcessingInput = z.object({
   background: z.object({ color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(), preset: z.string().max(40).optional() }).optional(),
 });
 
-/** Queues AI processing. A new request discards a previous unapproved result (the asset stays stored). */
+/**
+ * Queues AI processing. A new request discards a previous result (the asset stays stored): customers see
+ * the original until the new one is approved. Not while the photo is being processed; not for HEIC.
+ */
 export async function requestPhotoProcessing(actor: Actor, raw: z.input<typeof requestProcessingInput>, opts: { now?: Date } = {}) {
   const input = parseInput(requestProcessingInput, raw);
   await authorize(actor, Permission.CATALOG_MANAGE, "photo.process_request");
-  const photo = await getPrisma().productPhoto.update({
-    where: { id: input.photoId },
-    data: {
-      processingStatus: "PENDING", processingOperations: { operations: input.operations, background: input.background ?? null },
-      processingAttempts: 0, processingError: null, nextAttemptAt: opts.now ?? new Date(),
-      approvalStatus: "NONE", processedAssetId: null, approvedAt: null, approvedById: null,
-    },
+  if (!imageProcessingStatus().available) throw new DomainError("NOT_CONFIGURED", "Photo processing is not available on this server");
+  return withTransaction(async (tx) => {
+    // Row lock: the worker skips this photo until we are done (FOR UPDATE SKIP LOCKED in the claim).
+    await tx.$queryRaw`SELECT id FROM "ProductPhoto" WHERE id = ${input.photoId}::uuid FOR UPDATE`;
+    const current = await tx.productPhoto.findUnique({ where: { id: input.photoId }, include: { originalAsset: { select: { mimeType: true } } } });
+    if (!current) throw new DomainError("NOT_FOUND", "Photo not found");
+    if (current.processingStatus === "PROCESSING") throw new DomainError("CONFLICT", "The photo is being processed right now");
+    if (!processable(current.originalAsset.mimeType)) throw new DomainError("VALIDATION", "HEIC photos cannot be processed: upload JPEG, PNG or WebP");
+    const photo = await tx.productPhoto.update({
+      where: { id: input.photoId },
+      data: {
+        processingStatus: "PENDING", processingOperations: { operations: input.operations, background: input.background ?? null },
+        processingAttempts: 0, processingError: null, nextAttemptAt: opts.now ?? new Date(),
+        approvalStatus: "NONE", processedAssetId: null, approvedAt: null, approvedById: null,
+      },
+    });
+    await audit(tx, actor, "photo.process_request", { type: "ProductPhoto", id: photo.id }, { operations: input.operations });
+    return photo;
   });
-  return photo;
 }
 
 /** Worker side: claims due PENDING photos (SKIP LOCKED, safe for several workers). */
@@ -123,15 +149,17 @@ async function loadProcessing(tx: Tx, photoId: string) {
 }
 
 /** Stores the processed version as a NEW asset and waits for owner approval. */
-export async function completePhotoProcessing(raw: { photoId: string; asset: z.input<typeof assetInput> }) {
-  const input = parseInput(z.object({ photoId: z.uuid(), asset: assetInput }), raw);
+export async function completePhotoProcessing(raw: { photoId: string; asset: z.input<typeof assetInput>; provider?: string }) {
+  const input = parseInput(z.object({ photoId: z.uuid(), asset: assetInput, provider: z.string().max(200).optional() }), raw);
   return withTransaction(async (tx) => {
     await loadProcessing(tx, input.photoId);
     const asset = await tx.mediaAsset.create({ data: { ...input.asset, kind: "PROCESSED" } });
-    return tx.productPhoto.update({
+    const photo = await tx.productPhoto.update({
       where: { id: input.photoId },
       data: { processingStatus: "DONE", processedAssetId: asset.id, processingError: null, nextAttemptAt: null, approvalStatus: "PENDING" },
     });
+    await audit(tx, SYSTEM_ACTOR, "photo.processed", { type: "ProductPhoto", id: photo.id }, { assetId: asset.id, provider: input.provider ?? null });
+    return photo;
   });
 }
 
@@ -154,6 +182,24 @@ export async function failPhotoProcessing(raw: { photoId: string; error: string;
   });
 }
 
+/**
+ * A photo left in PROCESSING (the worker was restarted, or the system stopped it for lack of memory)
+ * goes back to the queue after `staleMinutes`; after MAX_PROCESSING_ATTEMPTS it is FAILED.
+ */
+export async function recoverStalePhotoProcessing(opts: { now?: Date; staleMinutes?: number } = {}): Promise<number> {
+  const now = opts.now ?? new Date();
+  const stale = { processingStatus: "PROCESSING" as const, processingStartedAt: { lt: new Date(now.getTime() - (opts.staleMinutes ?? 15) * 60_000) } };
+  const failed = await getPrisma().productPhoto.updateMany({
+    where: { ...stale, processingAttempts: { gte: MAX_PROCESSING_ATTEMPTS } },
+    data: { processingStatus: "FAILED", processingError: "Processing was interrupted too many times", nextAttemptAt: null },
+  });
+  const requeued = await getPrisma().productPhoto.updateMany({
+    where: stale,
+    data: { processingStatus: "PENDING", processingError: "Processing was interrupted", nextAttemptAt: now },
+  });
+  return failed.count + requeued.count;
+}
+
 /** Owner retries a FAILED photo manually. */
 export async function retryPhotoProcessing(actor: Actor, raw: { photoId: string }, opts: { now?: Date } = {}) {
   const { photoId } = parseInput(z.object({ photoId: z.uuid() }), raw);
@@ -165,14 +211,19 @@ export async function retryPhotoProcessing(actor: Actor, raw: { photoId: string 
   if (res.count === 0) throw new DomainError("CONFLICT", "Only failed processing can be retried");
 }
 
+/**
+ * The owner decides which version customers see: APPROVED → the processed one, REJECTED → the original.
+ * The decision can be changed later (both files are kept).
+ */
 export async function reviewProcessedPhoto(actor: Actor, raw: { photoId: string; decision: "APPROVED" | "REJECTED" }) {
   const input = parseInput(z.object({ photoId: z.uuid(), decision: z.enum(["APPROVED", "REJECTED"]) }), raw);
   await authorize(actor, Permission.CATALOG_MANAGE, "photo.review");
   return withTransaction(async (tx) => {
     const photo = await tx.productPhoto.findUnique({ where: { id: input.photoId } });
-    if (!photo || photo.processingStatus !== "DONE" || photo.approvalStatus !== "PENDING") {
-      throw new DomainError("CONFLICT", "No processed version awaiting review");
+    if (!photo || photo.processingStatus !== "DONE" || !photo.processedAssetId || photo.approvalStatus === "NONE") {
+      throw new DomainError("CONFLICT", "No processed version to review");
     }
+    if (photo.approvalStatus === input.decision) return photo;
     const updated = await tx.productPhoto.update({
       where: { id: input.photoId },
       data: {

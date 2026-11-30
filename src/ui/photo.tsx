@@ -14,8 +14,9 @@ export function Photo({ url, alt, className }: { url: string | null | undefined;
       </div>
     );
   }
+  // A photo without background (approved by the owner) sits on the soft card colour of the theme.
   // eslint-disable-next-line @next/next/no-img-element -- external S3/CDN host configured at deploy time
-  return <img src={url} alt={alt} loading="lazy" className={cx("object-cover", className)} />;
+  return <img src={url} alt={alt} loading="lazy" className={cx("bg-surface object-cover", className)} />;
 }
 
 export function Gallery({ photos, alt }: { photos: Array<{ id: string; url: string | null }>; alt: string }) {

@@ -8,12 +8,20 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 ENV NEXT_TELEMETRY_DISABLED=1
 
+# Background-removal model (D-002, ~224 MB): downloaded once and checked by SHA-256. Its own layer before
+# the dependencies, so the build cache keeps it until scripts/fetch-model.mjs changes.
+COPY scripts/fetch-model.mjs scripts/fetch-model.mjs
+RUN node scripts/fetch-model.mjs
+
 # Dependencies first (cached between builds). `npm ci` runs `prisma generate` (postinstall), which needs
 # the schema and prisma.config.ts. devDependencies stay installed: the worker runs through tsx and
-# migrations through the prisma CLI.
+# migrations through the prisma CLI. onnxruntime-node runs on the CPU only: its optional CUDA download is
+# skipped and the macOS/Windows binaries are removed (~220 MB).
+ENV ONNXRUNTIME_NODE_INSTALL=skip
 COPY package.json package-lock.json prisma.config.ts ./
 COPY prisma ./prisma
-RUN npm ci
+RUN npm ci \
+  && rm -rf node_modules/onnxruntime-node/bin/napi-v6/darwin node_modules/onnxruntime-node/bin/napi-v6/win32
 
 COPY . .
 RUN npm run build

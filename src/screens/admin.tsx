@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -436,7 +436,11 @@ type ProductFull = {
   variants: Array<{ id: string; sizeLabel: string; heightMinCm: number | null; heightMaxCm: number | null; isActive: boolean }>;
   kitComponents: Array<{ name: { uk?: string }; isRequired: boolean; quantity: number }>;
   units: Array<{ id: string; inventoryNumber: string; state: string; techStatus: string; variant: { sizeLabel: string } }>;
-  photos: Array<{ id: string; isCover: boolean; url: string | null; processingStatus: string; approvalStatus: string }>;
+  photos: Array<{
+    id: string; isCover: boolean; url: string | null; processedUrl: string | null; processingStatus: string; approvalStatus: string;
+    processingError: string | null; heic: boolean;
+  }>;
+  photoProcessing: { available: boolean; reason: "disabled" | "no-model" | "low-memory" | null; memoryGb: number | null };
 };
 
 function toPayload(v: ProductForm) {
@@ -656,7 +660,7 @@ function ProductEditor({ product: p, categories, reload }: { product: ProductFul
       <SizesSection product={p} run={run} />
       <KitSection product={p} run={run} />
       <UnitsSection product={p} run={run} />
-      <PhotosSection product={p} run={run} />
+      <PhotosSection product={p} run={run} reload={reload} />
 
       {p.status !== "ARCHIVED" && (
         <Button variant="danger" block onClick={async () => (await confirmDialog("Перенести костюм в архів? Він зникне з каталогу.")) && setStatus("ARCHIVED")}>
@@ -775,9 +779,31 @@ function UnitsSection({ product: p, run }: { product: ProductFull; run: Run }) {
   );
 }
 
-function PhotosSection({ product: p, run }: { product: ProductFull; run: Run }) {
+/** The processor's English error → a short explanation for the owner. */
+function photoErrorText(error: string | null): string {
+  const e = (error ?? "").toLowerCase();
+  if (e.includes("memory")) return "серверу не вистачило пам'яті";
+  if (e.includes("cannot read")) return "не вдалося прочитати файл";
+  if (e.includes("too long")) return "обробка тривала надто довго";
+  if (e.includes("missing")) return "файл не знайдено у сховищі";
+  return "помилка обробки";
+}
+
+function PhotosSection({ product: p, run, reload }: { product: ProductFull; run: Run; reload: () => void }) {
   const [uploading, setUploading] = useState(false);
-  const order = (ids: string[]) => run(() => api.post(`/api/admin/products/${p.id}/photos`, { action: "order", photoIds: ids }), "Порядок збережено");
+  // Photos the owner tapped to see the other version (до ⇄ після).
+  const [flipped, setFlipped] = useState<Record<string, boolean>>({});
+  const ai = p.photoProcessing;
+  const inQueue = p.photos.some((ph) => ph.processingStatus === "PENDING" || ph.processingStatus === "PROCESSING");
+  const toReview = p.photos.filter((ph) => ph.processingStatus === "DONE" && ph.approvalStatus === "PENDING").length;
+  // While photos are in the queue, the card refreshes itself so the result appears without reopening.
+  useEffect(() => {
+    if (!inQueue) return;
+    const timer = setInterval(reload, 5000);
+    return () => clearInterval(timer);
+  }, [inQueue, reload]);
+  const post = (body: Record<string, unknown>, ok: string) => run(() => api.post(`/api/admin/products/${p.id}/photos`, body), ok);
+  const order = (ids: string[]) => post({ action: "order", photoIds: ids }, "Порядок збережено");
   const move = (i: number, d: -1 | 1) => {
     const ids = p.photos.map((x) => x.id);
     const j = i + d;
@@ -794,36 +820,118 @@ function PhotosSection({ product: p, run }: { product: ProductFull; run: Run }) 
         data.set("file", file);
         await api.upload(`/api/admin/products/${p.id}/photos`, data);
       }
-    }, "Фото завантажено");
+    }, ai.available ? "Фото завантажено — прибираємо фон" : "Фото завантажено");
     setUploading(false);
   };
+  const link = "text-xs font-semibold text-accent";
   return (
     <Section title={`Фото (${p.photos.length})`}>
       <Card className="space-y-3">
-        <div className="grid grid-cols-3 gap-2">
-          {p.photos.map((ph, i) => (
-            <div key={ph.id} className="space-y-1">
-              <div className="relative">
-                <Photo url={ph.url} alt="" className="aspect-[3/4] w-full rounded-2xl" />
-                {ph.isCover && <span className="absolute left-1 top-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold text-white">обкладинка</span>}
-              </div>
-              <div className="flex justify-between text-sm">
-                <button type="button" className="px-2 text-accent disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)}>◀</button>
-                {!ph.isCover && (
-                  <button type="button" className="text-xs text-accent" onClick={() => run(() => api.post(`/api/admin/products/${p.id}/photos`, { action: "cover", photoId: ph.id }), "Обкладинку змінено")}>
-                    обкладинка
+        {toReview > 0 && (
+          <Notice tone="ok">
+            Фон прибрано на {toReview} фото — перевірте і схваліть. Доки не схвалите, клієнти бачать оригінал.
+          </Notice>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          {p.photos.map((ph, i) => {
+            const done = ph.processingStatus === "DONE" && Boolean(ph.processedUrl);
+            const busy = ph.processingStatus === "PENDING" || ph.processingStatus === "PROCESSING";
+            // By default the version that matters now: without background when it waits for review or is approved.
+            const preferAfter = done && ph.approvalStatus !== "REJECTED";
+            const after = done && (flipped[ph.id] ? !preferAfter : preferAfter);
+            return (
+              <div key={ph.id} className="space-y-1.5">
+                <button
+                  type="button"
+                  className="relative block w-full text-left"
+                  disabled={!done}
+                  onClick={() => setFlipped((f) => ({ ...f, [ph.id]: !f[ph.id] }))}
+                  aria-label={done ? "Порівняти до і після" : undefined}
+                >
+                  <Photo url={after ? ph.processedUrl : ph.url} alt="" className={cx("aspect-[3/4] w-full rounded-2xl", after && "checker")} />
+                  {ph.isCover && <span className="absolute left-1 top-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold text-white">обкладинка</span>}
+                  {done && (
+                    <span className="absolute bottom-1 right-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white">
+                      {after ? "після" : "до"} ⇄
+                    </span>
+                  )}
+                  {busy && (
+                    <span className="absolute inset-x-1 bottom-1 rounded-xl bg-black/60 px-2 py-1 text-center text-[11px] font-semibold text-white">
+                      ⏳ Прибираємо фон…
+                    </span>
+                  )}
+                </button>
+                <div className="flex justify-between text-sm">
+                  <button type="button" className="px-2 text-accent disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)}>◀</button>
+                  {!ph.isCover && (
+                    <button type="button" className="text-xs text-accent" onClick={() => post({ action: "cover", photoId: ph.id }, "Обкладинку змінено")}>
+                      обкладинка
+                    </button>
+                  )}
+                  <button type="button" className="px-2 text-accent disabled:opacity-30" disabled={i === p.photos.length - 1} onClick={() => move(i, 1)}>▶</button>
+                </div>
+                {done && ph.approvalStatus === "PENDING" && (
+                  <div className="grid gap-1.5">
+                    <Button className="min-h-9 px-2 text-sm" onClick={() => post({ action: "review", photoId: ph.id, decision: "APPROVED" }, "Клієнти бачать фото без фону")}>
+                      ✅ Схвалити
+                    </Button>
+                    <Button variant="secondary" className="min-h-9 px-2 text-xs" onClick={() => post({ action: "review", photoId: ph.id, decision: "REJECTED" }, "Клієнти бачать оригінал")}>
+                      Залишити оригінал
+                    </Button>
+                  </div>
+                )}
+                {done && ph.approvalStatus === "APPROVED" && (
+                  <p className="text-xs text-hint">
+                    ✅ Без фону ·{" "}
+                    <button type="button" className={link} onClick={() => post({ action: "review", photoId: ph.id, decision: "REJECTED" }, "Клієнти бачать оригінал")}>
+                      показувати оригінал
+                    </button>
+                  </p>
+                )}
+                {done && ph.approvalStatus === "REJECTED" && (
+                  <p className="text-xs text-hint">
+                    Оригінал ·{" "}
+                    <button type="button" className={link} onClick={() => post({ action: "review", photoId: ph.id, decision: "APPROVED" }, "Клієнти бачать фото без фону")}>
+                      показувати без фону
+                    </button>
+                  </p>
+                )}
+                {ph.processingStatus === "FAILED" && (
+                  <p className="text-xs text-danger">
+                    ⚠️ Не вдалося: {photoErrorText(ph.processingError)}
+                    {ai.available && !ph.heic && (
+                      <>
+                        {" · "}
+                        <button type="button" className={link} onClick={() => post({ action: "removeBackground", photoId: ph.id }, "Пробуємо ще раз")}>
+                          ще раз
+                        </button>
+                      </>
+                    )}
+                  </p>
+                )}
+                {ph.processingStatus === "NOT_REQUESTED" && ai.available && !ph.heic && (
+                  <button type="button" className={link} onClick={() => post({ action: "removeBackground", photoId: ph.id }, "Прибираємо фон")}>
+                    ✨ Прибрати фон
                   </button>
                 )}
-                <button type="button" className="px-2 text-accent disabled:opacity-30" disabled={i === p.photos.length - 1} onClick={() => move(i, 1)}>▶</button>
+                {ph.processingStatus === "NOT_REQUESTED" && ai.available && ph.heic && <p className="text-xs text-hint">HEIC: фон не прибирається</p>}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
         <label className={cx("flex min-h-11 cursor-pointer items-center justify-center rounded-2xl bg-accent-soft font-semibold text-accent", uploading && "opacity-50")}>
           {uploading ? "Завантажуємо…" : "📷 Додати фото"}
           <input type="file" accept="image/jpeg,image/png,image/webp,image/heic" multiple hidden disabled={uploading} onChange={(e) => upload(e.target.files)} />
         </label>
-        <p className="text-xs text-hint">Оригінали зберігаються завжди. ІІ-обробку фону підключимо на етапі 7.</p>
+        <p className="text-xs text-hint">
+          {ai.available
+            ? "Фон прибирається автоматично після завантаження (≈ 15–30 с на фото). Оригінал зберігається завжди; клієнти бачать фото без фону лише після «Схвалити». Торкніться фото, щоб порівняти до і після."
+            : ai.reason === "low-memory"
+              ? `Прибирання фону вимкнене: серверу потрібно щонайменше 8 ГБ пам'яті${ai.memoryGb ? ` (зараз ${ai.memoryGb} ГБ)` : ""}. Оригінали зберігаються як є.`
+              : ai.reason === "disabled"
+                ? "Прибирання фону вимкнене в налаштуваннях сервера. Оригінали зберігаються як є."
+                : "Прибирання фону: очікує налаштування на сервері. Оригінали зберігаються як є."}
+        </p>
       </Card>
     </Section>
   );

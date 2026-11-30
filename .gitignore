@@ -260,3 +260,6 @@ Thumbs.db
 
 # Generated Prisma client (re-created by `npm install` / `prisma generate`)
 src/generated/
+
+# Background-removal model (D-002): downloaded by scripts/fetch-model.mjs, never committed
+/models/

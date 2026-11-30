@@ -1,7 +1,7 @@
 /**
- * AI photo processing contract (addendum A). No provider is chosen yet (DECISIONS D-002):
- * there is deliberately NO implementation — `getImageProcessingService()` returns null and
- * the UI must show "awaiting configuration". Implemented at stage 7.
+ * AI photo processing contract (addendum A). Provider (D-002, decided 30.11.2026): background removal
+ * with BiRefNet-general-lite on our own server (./local.ts). Without the model file or with too little
+ * memory `getImageProcessingService()` (./index.ts) returns null and the panel says so honestly.
  */
 export type ImageOperation = "REMOVE_BACKGROUND" | "REPLACE_BACKGROUND" | "ENHANCE" | "UPSCALE";
 
@@ -34,7 +34,7 @@ export class ImageProcessingError extends Error {
   }
 }
 
-export function getImageProcessingService(): ImageProcessingService | null {
-  // TODO(stage 7): instantiate the provider chosen in DECISIONS D-002.
-  return null;
-}
+/** What the background-removal child process answers (./cutout-child.ts → ./local.ts). */
+export type CutoutReply =
+  | { ok: true; bytes: Uint8Array; mimeType: string; width: number; height: number }
+  | { ok: false; message: string; retryable: boolean };

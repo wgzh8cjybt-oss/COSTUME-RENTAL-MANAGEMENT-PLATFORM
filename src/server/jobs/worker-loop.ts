@@ -3,13 +3,16 @@ import { enqueueReturnReminders, expireUnpaidHolds, markOverdueBookings } from "
 import { reconcileCardPayments } from "@/server/services/payments";
 import { adminBotApi, clientBotApi } from "@/server/integrations/telegram/bot-api";
 import { sendAdminNotifications, sendClientNotifications } from "./notification-sender";
+import { processDuePhotos } from "./photo-processor";
 import { claimJobs, completeJob, failJob, jobHandlers } from "./queue";
 import "./handlers"; // registers job handlers (stage 6C: delete group greetings)
 
 /**
  * Background work (one loop per process):
  * - every 5 s: send queued notifications through the client and admin bots;
- * - every 60 s: expire unpaid holds, mark overdue rentals, queue return reminders, run jobs.
+ * - every 60 s: expire unpaid holds, mark overdue rentals, queue return reminders, run jobs;
+ * - every 10 s: background removal for queued catalog photos (D-002). It runs alongside, not inside the
+ *   tick: one photo takes ~10–20 s in a separate process, and notifications must not wait for it.
  * Without bot tokens notifications simply stay queued (nothing is faked).
  * Runs as its own process: `npm run worker` locally; in production scripts/railway-start.mjs starts it
  * next to the web app and restarts it if it crashes (D-055).
@@ -48,6 +51,20 @@ async function slowTick() {
   }
 }
 
+let photoRun: Promise<void> | null = null;
+
+function startPhotoProcessing() {
+  if (photoRun) return;
+  photoRun = processDuePhotos()
+    .then((r) => {
+      if (r.done || r.failed || r.recovered) log({ photos: r });
+    })
+    .catch((error: unknown) => console.error(JSON.stringify({ worker: "photos", error: error instanceof Error ? error.message : String(error) })))
+    .finally(() => {
+      photoRun = null;
+    });
+}
+
 export async function runWorkerLoop(shouldStop: () => boolean = () => false): Promise<void> {
   const api = clientBotApi();
   const adminApi = adminBotApi();
@@ -56,6 +73,7 @@ export async function runWorkerLoop(shouldStop: () => boolean = () => false): Pr
   for (let tick = 0; !shouldStop(); tick++) {
     try {
       if (tick % SLOW_EVERY === 0) await slowTick();
+      if (tick % 2 === 0) startPhotoProcessing();
       if (api) {
         const r = await sendClientNotifications(api);
         if (r.sent || r.failed || r.retried) log({ notifications: r });
@@ -69,4 +87,5 @@ export async function runWorkerLoop(shouldStop: () => boolean = () => false): Pr
     }
     await new Promise((r) => setTimeout(r, FAST_MS));
   }
+  await photoRun;
 }

@@ -4,6 +4,7 @@ import { withTransaction } from "@/server/db/tx";
 import type { Actor } from "@/server/auth/actor";
 import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
+import { imageProcessingStatus } from "@/server/integrations/image-processing";
 import { parseInput } from "@/server/validation";
 import { audit } from "./audit";
 import { localized } from "./catalog";
@@ -51,8 +52,10 @@ export async function getProductForAdmin(actor: Actor, productId: string) {
   return {
     ...p,
     quantityPrices: parseQuantityTiers(p.quantityPrices),
+    photoProcessing: imageProcessingStatus(),
     photos: p.photos.map((ph) => ({
       id: ph.id, isCover: ph.isCover, sortOrder: ph.sortOrder, processingStatus: ph.processingStatus, approvalStatus: ph.approvalStatus,
+      processingError: ph.processingError, heic: ph.originalAsset.mimeType === "image/heic",
       url: mediaUrl(ph.originalAsset.storageKey),
       processedUrl: ph.processedAsset ? mediaUrl(ph.processedAsset.storageKey) : null,
     })),
