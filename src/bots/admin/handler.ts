@@ -27,12 +27,11 @@ import {
   type BookingGroup,
 } from "@/server/services/admin-queries";
 import { findCandidateUnitIds } from "@/server/services/availability";
-import { cancelBooking, changeBookingDates, changeBookingItems, changeBookingPrices, reassignUnit, transitionBooking } from "@/server/services/booking";
+import { cancelBooking, changeBookingDates, changeBookingItems, reassignUnit, transitionBooking } from "@/server/services/booking";
 import { addWaybill, updatePickupDetails } from "@/server/services/delivery";
 import { claimInboundEvent } from "@/server/services/inbound-events";
 import { completeMaintenance } from "@/server/services/inventory";
 import { recordDepositReceived, recordPayment, refundDeposit, withholdDeposit } from "@/server/services/ledger";
-import { registerProductPhoto } from "@/server/services/media";
 import { inspectUnit } from "@/server/services/returns";
 import { bootstrapOwner, createStaffAccount, deactivateStaff, listStaff, loginStaff, resetStaffPassword } from "@/server/services/staff";
 import { replyToSupport } from "@/server/services/support";
@@ -99,7 +98,7 @@ const MENU = {
   maintenance: "🧽 Чистка/ремонт",
   search: "🔎 Пошук",
   stats: "📊 Статистика",
-  photos: "📷 Фото",
+  photos: "📷 Фото і ціни",
   settings: "⚙️ Налаштування",
   staff: "👥 Співробітники",
 } as const;
@@ -190,7 +189,7 @@ export async function handleAdminUpdate(update: TelegramUpdate, deps: AdminDeps)
     }
     const actor = staffActor(staff);
     if (cb) await onCallback(cb.data ?? "", actor, staff, ui);
-    else if (msg) await onMessage(msg, actor, staff, ui, deps);
+    else if (msg) await onMessage(msg, actor, staff, ui);
   } catch (error) {
     if (error instanceof DomainError) await ui.send(errorText(error));
     else {
@@ -240,10 +239,9 @@ async function loginFlow(update: TelegramUpdate, ui: Ui, telegramId: number) {
 
 // ───────────────────────────── Messages ─────────────────────────────
 
-async function onMessage(msg: NonNullable<TelegramUpdate["message"]>, actor: Actor, staff: StaffUser, ui: Ui, deps: AdminDeps) {
+async function onMessage(msg: NonNullable<TelegramUpdate["message"]>, actor: Actor, staff: StaffUser, ui: Ui) {
   const state = await getState(ui.chatId);
-  if ((msg.photo || msg.document) && state?.step === "photos") return uploadPhoto(msg, state, actor, ui, deps);
-  if (msg.photo || msg.document) return ui.send(`Щоб додати фото до костюма, натисніть «${MENU.photos}».`);
+  if (msg.photo || msg.document) return openCatalog(ui, "Фото костюмів додаються в панелі: Каталог → костюм → «📷 Додати фото».");
   const text = msg.text?.trim() ?? "";
   if (!text) return;
 
@@ -280,8 +278,7 @@ async function onMenu(action: keyof typeof MENU, actor: Actor, ui: Ui) {
       return showStats(actor, ui);
     case "photos":
       if (!hasPermission(actor, Permission.CATALOG_MANAGE)) throw new DomainError("FORBIDDEN", "catalog");
-      await setState(ui.chatId, { step: "photoSku" });
-      return ui.send("Введіть SKU костюма, до якого додаємо фото:");
+      return openCatalog(ui, "Фото, ціна за добу, застава і «Чим більше — тим вигідніше» — у панелі: Каталог → костюм.");
     case "settings":
       if (!hasPermission(actor, Permission.SETTINGS_MANAGE)) throw new DomainError("FORBIDDEN", "settings");
       return settingsMenu(ui);
@@ -307,10 +304,6 @@ async function onText(text: string, state: AdminState, actor: Actor, ui: Ui) {
       });
     case "cancelReason":
       return askCancelConfirm(state.bookingId, text.slice(0, 500), ui);
-    case "pricesAmount":
-      return afterPriceAmount(text, state, actor, ui);
-    case "pricesReason":
-      return askPricesConfirm(text, state, ui);
     case "ttn":
       await addWaybill(actor, { bookingId: state.bookingId, direction: state.direction, number: text.replace(/\s/g, "") });
       await clearState(ui.chatId);
@@ -352,15 +345,6 @@ async function onText(text: string, state: AdminState, actor: Actor, ui: Ui) {
           CANCEL_ROW,
         ],
       });
-    case "photoSku": {
-      const product = await getPrisma().product.findUnique({ where: { sku: text.trim().toUpperCase() } });
-      if (!product) return ui.send("Костюм із таким SKU не знайдено. Спробуйте ще раз:");
-      await setState(ui.chatId, { step: "photos", productId: product.id, count: 0 });
-      return ui.send(
-        `Надсилайте фото для «${escapeHtml((product.name as { uk?: string }).uk ?? product.sku)}» (як фото або файлом). Порядок — як надсилаєте, перше стане обкладинкою, якщо її ще немає.`,
-        { inline_keyboard: [[{ text: "✅ Готово", callback_data: "ph:done" }]] },
-      );
-    }
     default:
       await clearState(ui.chatId);
       return showSearch(text, actor, ui);
@@ -396,11 +380,7 @@ async function onCallback(data: string, actor: Actor, staff: StaffUser, ui: Ui) 
     case "pm":
       if (state?.step === "method") return executeMoney(state, a as "CASH" | "CARD_TRANSFER" | "OTHER", actor, ui);
       return;
-    case "pr":
-      if (state?.step === "pricesWhat" && (a === "day" || a === "rent" || a === "dep")) return askPriceAmount(state, a, ui);
-      return;
     case "ok":
-      if (a === "prices" && state?.step === "confirmPrices") return applyPrices(state, actor, ui);
       if (a === "withhold" && state?.step === "confirmWithhold") {
         await withholdDeposit(actor, { bookingId: state.bookingId, amount: state.amount, reason: state.reason, idempotencyKey: state.opId });
         await clearState(ui.chatId);
@@ -493,12 +473,6 @@ async function onCallback(data: string, actor: Actor, staff: StaffUser, ui: Ui) 
       await ui.show("✅ Обслуговування завершено.");
       return showMaintenance(actor, ui);
     }
-    case "ph":
-      if (state?.step === "photos") {
-        await clearState(ui.chatId);
-        return ui.show(`✅ Готово. Додано фото: ${state.count}.`);
-      }
-      return;
   }
 }
 
@@ -523,23 +497,6 @@ async function onAction(action: string, bookingId: string, actor: Actor, ui: Ui)
       await setState(ui.chatId, { step: "amount", op: action, bookingId, opId, suggested: balances.depositHeld });
       const title = action === "depr" ? "💸 Повернення застави" : "✋ Утримання із застави";
       return askAmount(`${title} (на руках ${formatUAH(balances.depositHeld)}). Вкажіть суму (грн):`, balances.depositHeld, ui);
-    }
-    case "prc": {
-      if (!hasPermission(actor, Permission.FINANCE)) throw new DomainError("FORBIDDEN", "finance");
-      const draft = { bookingId, days: booking.billableDays, rent: booking.rentAmount, deposit: booking.depositAmount, total: booking.totalDue };
-      await setState(ui.chatId, { step: "pricesWhat", ...draft });
-      return ui.send(
-        `✏️ Ціни бронювання <b>${escapeHtml(booking.number)}</b> · ${draft.days} ${dobyUk(draft.days)}\n` +
-          `Оренда: <b>${formatUAH(draft.rent)}</b> (${formatUAH(Math.round(draft.rent / draft.days))} за добу)\n` +
-          `Застава: <b>${formatUAH(draft.deposit)}</b>\n\nЩо змінюємо?`,
-        {
-          inline_keyboard: [
-            [{ text: "Ціна за добу", callback_data: "pr:day" }, { text: "Оренда разом", callback_data: "pr:rent" }],
-            [{ text: "Застава", callback_data: "pr:dep" }],
-            CANCEL_ROW,
-          ],
-        },
-      );
     }
     case "cncl":
       await setState(ui.chatId, { step: "cancelReason", bookingId });
@@ -701,76 +658,11 @@ async function executeMoney(state: Extract<AdminState, { step: "method" }>, meth
   return showCard(state.bookingId, actor, ui, false);
 }
 
-// ───────────────────────────── Prices of an order (D-061) ─────────────────────────────
-
-type PricesState<S extends AdminState["step"]> = Extract<AdminState, { step: S }>;
-
-async function askPriceAmount(state: PricesState<"pricesWhat">, field: "day" | "rent" | "dep", ui: Ui) {
-  const { step: _s, ...draft } = state;
-  void _s;
-  await setState(ui.chatId, { step: "pricesAmount", field, ...draft });
-  const ask = {
-    day: "Нова ціна за добу за все замовлення, грн (наприклад 600 або 600,50):",
-    rent: `Нова сума оренди за ${draft.days} ${dobyUk(draft.days, true)}, грн:`,
-    dep: "Нова застава за все замовлення, грн (0 — без застави):",
-  }[field];
-  return ui.send(ask, { inline_keyboard: [CANCEL_ROW] });
-}
-
-async function afterPriceAmount(text: string, state: PricesState<"pricesAmount">, actor: Actor, ui: Ui) {
-  const zero = state.field === "dep" && /^\s*0+([.,]0{1,2})?\s*(грн\.?|₴)?\s*$/i.test(text);
-  const amount = zero ? 0 : parseAmount(text);
-  if (amount === null) return ui.send("Вкажіть суму числом, наприклад 1200 або 1200,50:", { inline_keyboard: [CANCEL_ROW] });
-  const { step: _s, field, ...draft } = state;
-  void _s;
-  const newRent = field === "day" ? amount * draft.days : field === "rent" ? amount : draft.rent;
-  const newDeposit = field === "dep" ? amount : draft.deposit;
-  if (newRent === draft.rent && newDeposit === draft.deposit) {
-    await clearState(ui.chatId);
-    await ui.send("Сума та сама — нічого не змінюємо.");
-    return showCard(draft.bookingId, actor, ui, false);
-  }
-  await setState(ui.chatId, { step: "pricesReason", ...draft, newRent, newDeposit });
-  return ui.send("Причина зміни (бачить лише команда), наприклад «знижка постійному клієнту»:", { inline_keyboard: [CANCEL_ROW] });
-}
-
-async function askPricesConfirm(text: string, state: PricesState<"pricesReason">, ui: Ui) {
-  const reason = text.trim().slice(0, 500);
-  if (reason.length < 3) return ui.send("Напишіть причину хоча б кількома словами:", { inline_keyboard: [CANCEL_ROW] });
-  const { step: _s, ...rest } = state;
-  void _s;
-  await setState(ui.chatId, { step: "confirmPrices", ...rest, reason });
-  const line = (label: string, from: number, to: number, extra = "") =>
-    from === to ? `${label}: ${formatUAH(from)} (без змін)` : `${label}: ${formatUAH(from)} → <b>${formatUAH(to)}</b>${extra}`;
-  const total = state.total - state.rent + state.newRent - state.deposit + state.newDeposit;
-  const perDay = ` (${formatUAH(Math.round(state.newRent / state.days))} за добу)`;
-  return ui.send(
-    [
-      "Змінити ціни бронювання?",
-      line("Оренда", state.rent, state.newRent, perDay),
-      line("Застава", state.deposit, state.newDeposit),
-      line("Разом", state.total, total),
-      `Причина: ${escapeHtml(reason)}`,
-      "Клієнт отримає сповіщення.",
-    ].join("\n"),
-    { inline_keyboard: [[{ text: "✅ Так, змінити", callback_data: "ok:prices" }], CANCEL_ROW] },
-  );
-}
-
-async function applyPrices(state: PricesState<"confirmPrices">, actor: Actor, ui: Ui) {
-  const res = await changeBookingPrices(actor, {
-    bookingId: state.bookingId,
-    ...(state.newRent !== state.rent ? { rentAmount: state.newRent } : {}),
-    ...(state.newDeposit !== state.deposit ? { depositAmount: state.newDeposit } : {}),
-    reason: state.reason,
-  });
-  await clearState(ui.chatId);
-  await ui.show(
-    res.changed
-      ? `✅ Ціни змінено: оренда ${formatUAH(res.rentAmount)}, застава ${formatUAH(res.depositAmount)}, разом ${formatUAH(res.totalDue)}. Клієнт отримає сповіщення.`
-      : "Ціни вже такі — нічого не змінено.",
-  );
-  return showCard(state.bookingId, actor, ui, false);
+/** Prices and photos are edited in the panel (Mini App), the bot only opens it (D-062). */
+async function openCatalog(ui: Ui, text: string) {
+  const url = miniAppUrl("/admin/catalog");
+  if (!url) return ui.send(`${text}\nПанель ще не підключена (APP_BASE_URL).`);
+  return ui.send(text, { inline_keyboard: [[{ text: "🛠 Відкрити каталог", web_app: { url } }]] });
 }
 
 async function askCancelConfirm(bookingId: string, reason: string, ui: Ui) {
@@ -980,30 +872,3 @@ async function onStaffAction(op: string, arg: string | undefined, state: AdminSt
   }
 }
 
-async function uploadPhoto(
-  msg: NonNullable<TelegramUpdate["message"]>,
-  state: Extract<AdminState, { step: "photos" }>,
-  actor: Actor,
-  ui: Ui,
-  deps: AdminDeps,
-) {
-  if (!deps.storage) return ui.send("Сховище фото ще не налаштоване (Cloudflare R2). Фото не збережено.");
-  const best = msg.photo?.at(-1);
-  const doc = msg.document && /^image\/(jpeg|png|webp|heic)$/.test(msg.document.mime_type ?? "") ? msg.document : undefined;
-  const fileId = best?.file_id ?? doc?.file_id;
-  if (!fileId) return ui.send("Підтримуються зображення JPEG, PNG, WebP або HEIC.");
-  const file = await deps.api.getFile(fileId);
-  if (!file.file_path) return ui.send("Telegram не віддав файл (можливо, більше 20 МБ).");
-  const bytes = await deps.api.downloadFile(file.file_path);
-  const mimeType = (doc?.mime_type ?? "image/jpeg") as "image/jpeg" | "image/png" | "image/webp" | "image/heic";
-  const ext = mimeType.split("/")[1] === "jpeg" ? "jpg" : mimeType.split("/")[1];
-  const key = `products/${state.productId}/${randomUUID()}.${ext}`;
-  await deps.storage.put(key, bytes, mimeType);
-  await registerProductPhoto(actor, {
-    productId: state.productId,
-    asset: { storageKey: key, mimeType, sizeBytes: bytes.byteLength, width: best?.width, height: best?.height },
-  });
-  const count = state.count + 1;
-  await setState(ui.chatId, { ...state, count });
-  return ui.send(`📷 Додано фото №${count}. Надсилайте ще або натисніть «Готово».`, { inline_keyboard: [[{ text: "✅ Готово", callback_data: "ph:done" }]] });
-}

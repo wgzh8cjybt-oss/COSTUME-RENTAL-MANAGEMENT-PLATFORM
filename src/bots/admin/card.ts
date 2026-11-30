@@ -3,6 +3,7 @@ import { dbDateToLocal, formatDate, formatDateTime } from "@/lib/dates";
 import { formatUAH } from "@/lib/money";
 import { dobyUk } from "@/lib/plural";
 import { manualPricesOf } from "@/server/services/booking/changes";
+import { miniAppUrl } from "@/bots/client/render";
 import { translate, type MessageKey } from "@/i18n/dictionaries";
 import type { Actor } from "@/server/auth/actor";
 import { hasPermission, Permission } from "@/server/auth/permissions";
@@ -124,7 +125,9 @@ export function cardButtons({ booking: b, balances }: AdminBooking, actor: Actor
       { text: "✋ Утримати", callback_data: `a:depw:${id}` },
     ]);
   }
-  if (open && hasPermission(actor, Permission.FINANCE)) rows.push([{ text: "✏️ Змінити ціни", callback_data: `a:prc:${id}` }]);
+  // Prices of the order are changed in the panel (Mini App): the button opens this order there (D-062).
+  const panelOrder = miniAppUrl(`/admin/orders/${id}`);
+  if (open && panelOrder && hasPermission(actor, Permission.FINANCE)) rows.push([{ text: "✏️ Змінити ціни", web_app: { url: panelOrder } }]);
   if (canTransition(status, "CANCELLED", b.deliveryMethod)) rows.push([{ text: "❌ Скасувати бронювання", callback_data: `a:cncl:${id}` }]);
   rows.push([{ text: "🔄 Оновити", callback_data: `bk:${id}` }]);
   return { inline_keyboard: rows };

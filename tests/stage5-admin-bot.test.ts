@@ -246,20 +246,30 @@ describe("admin bot (stage 5)", () => {
     void owner;
   });
 
-  it("photos: SKU → photos uploaded to storage and attached; honest message without storage", async () => {
+  it("photos and prices are edited in the panel (Mini App): the bot opens the catalog and the order there (D-062)", async () => {
     const owner = await setup();
-    const { product } = await makeCostume(owner);
-    await run(text("📷 Фото"));
-    await run(text(product.sku));
-    const photo = { photo: [{ file_id: "small", width: 90, height: 120 }, { file_id: "big", width: 900, height: 1200 }] };
-    await run(text("", OWNER_TG, { text: undefined, ...photo }), false);
-    expect(tg.lastText()).toContain("Сховище фото ще не налаштоване");
-    await run(text("", OWNER_TG, { text: undefined, ...photo }));
-    expect(tg.lastText()).toContain("Додано фото №1");
-    expect(storage.objects.size).toBe(1);
-    const p = await db().productPhoto.findFirstOrThrow({ include: { originalAsset: true } });
-    expect(p).toMatchObject({ productId: product.id, isCover: true });
-    expect(p.originalAsset).toMatchObject({ width: 900, height: 1200, mimeType: "image/jpeg" });
+    const savedBase = process.env.APP_BASE_URL;
+    process.env.APP_BASE_URL = "https://panel.example.com";
+    try {
+      const sentUrl = (url: string) => tg.calls.some((c) => JSON.stringify(c.body.reply_markup ?? {}).includes(url));
+      await run(text("📷 Фото і ціни"));
+      expect(tg.lastText()).toContain("Каталог → костюм");
+      expect(sentUrl("https://panel.example.com/admin/catalog")).toBe(true);
+      // A photo sent to the chat is not stored: the bot points to the panel.
+      const photo = { photo: [{ file_id: "big", width: 900, height: 1200 }] };
+      await run(text("", OWNER_TG, { text: undefined, ...photo }));
+      expect(tg.lastText()).toContain("«📷 Додати фото»");
+      expect(storage.objects.size).toBe(0);
+      expect(await db().productPhoto.count()).toBe(0);
+      // Order card: «✏️ Змінити ціни» opens this order in the panel.
+      const { variant } = await makeCostume(owner);
+      const { bookingId } = await book(await makeCustomer(), pickupBooking(variant()));
+      await run(press(`bk:${bookingId}`));
+      expect(sentUrl(`https://panel.example.com/admin/orders/${bookingId}`)).toBe(true);
+    } finally {
+      if (savedBase === undefined) delete process.env.APP_BASE_URL;
+      else process.env.APP_BASE_URL = savedBase;
+    }
   });
 
   it("staff notifications: card with buttons for linked staff, cancelled for accounts not logged in", async () => {

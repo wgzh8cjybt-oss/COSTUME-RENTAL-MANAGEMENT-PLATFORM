@@ -2,9 +2,6 @@ import type { Prisma } from "@/generated/prisma/client";
 import { getPrisma } from "@/server/db/client";
 
 /** Multi-step dialog state of the admin bot (one per chat, expires after 30 minutes). */
-/** Prices of an order being changed in the bot (D-061): current amounts, kopecks. */
-type PriceDraft = { bookingId: string; days: number; rent: number; deposit: number; total: number };
-
 export type AdminState =
   | { step: "login" }
   | { step: "password"; login: string }
@@ -31,13 +28,7 @@ export type AdminState =
   | { step: "supportReply"; supportMessageId: string }
   | { step: "settingValue"; field: string }
   | { step: "staffName" }
-  | { step: "staffRole"; name: string }
-  | { step: "photoSku" }
-  | { step: "photos"; productId: string; count: number }
-  | ({ step: "pricesWhat" } & PriceDraft)
-  | ({ step: "pricesAmount"; field: "day" | "rent" | "dep" } & PriceDraft)
-  | ({ step: "pricesReason"; newRent: number; newDeposit: number } & PriceDraft)
-  | ({ step: "confirmPrices"; newRent: number; newDeposit: number; reason: string } & PriceDraft);
+  | { step: "staffRole"; name: string };
 
 const BOT = "admin";
 const TTL_MS = 30 * 60_000;

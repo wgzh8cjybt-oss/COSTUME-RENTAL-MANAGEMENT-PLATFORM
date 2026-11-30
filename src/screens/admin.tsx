@@ -342,7 +342,12 @@ function CatalogBody() {
       <Link href="/admin/categories" className="block"><Button block variant="secondary">🏷 Категорії</Button></Link>
       {query.error && <ErrorState onRetry={query.reload} />}
       {query.loading && <Skeleton className="h-40" />}
-      {query.data?.products.length === 0 && <EmptyState title="Каталог порожній" text="Додайте перший костюм." />}
+      {query.data?.products.length === 0 && (
+        <EmptyState
+          title="Каталог порожній"
+          text="Натисніть «➕ Новий костюм»: назва, ціна за добу, застава, «Чим більше — тим вигідніше», потім фото й екземпляри. Усе це одразу бачать клієнти в Mini App."
+        />
+      )}
       <ul className="space-y-3">
         {query.data?.products.map((p) => (
           <li key={p.id}>
@@ -453,6 +458,7 @@ function ProductFields({ form, categories, creating }: { form: ReturnType<typeof
         <Field label="Мін. діб"><TextInput inputMode="numeric" {...form.register("minDays")} /></Field>
         <Field label="Макс. діб"><TextInput inputMode="numeric" {...form.register("maxDays")} /></Field>
       </div>
+      <p className="px-1 text-xs text-hint">Застава повертається клієнту, коли костюм повернули без пошкоджень. Суми — до копійок: «1436,50».</p>
       <div className="space-y-2 pt-1">
         <p className="px-1 font-semibold">Чим більше — тим вигідніше</p>
         <p className="px-1 text-xs text-hint">

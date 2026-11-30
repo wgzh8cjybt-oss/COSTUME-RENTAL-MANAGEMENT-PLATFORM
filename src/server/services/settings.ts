@@ -166,7 +166,6 @@ export type BookingRules = {
 export function requireBookingRules(settings: BusinessSettings, method: DeliveryMethod): BookingRules {
   const missing: string[] = [];
   if (settings.rental.dayMode === null) missing.push("rental.dayMode");
-  if (settings.buffers.beforeHours === null) missing.push("buffers.beforeHours");
   if (settings.buffers.afterHours === null) missing.push("buffers.afterHours");
   if (method === "PICKUP") {
     if (!settings.pickup.enabled) missing.push("pickup.enabled");
@@ -185,7 +184,8 @@ export function requireBookingRules(settings: BusinessSettings, method: Delivery
   }
   return {
     dayMode: settings.rental.dayMode!,
-    bufferBeforeHours: settings.buffers.beforeHours!,
+    // Owner 30.11 (D-062): no separate preparation before hand-over — the cleaning time after return covers it.
+    bufferBeforeHours: settings.buffers.beforeHours ?? 0,
     bufferAfterHours: settings.buffers.afterHours!,
     outboundTransitDays: method === "NOVA_POSHTA" ? settings.novaPoshta.outboundTransitDays! : 0,
     returnTransitDays: method === "NOVA_POSHTA" ? settings.novaPoshta.returnTransitDays! : 0,

@@ -578,7 +578,6 @@ function SettingsForm({ initial: s, reload }: { initial: Settings; reload: () =>
     minHours: String(s.rental.minRentalHours ?? ""),
     penaltyMode: s.rental.overduePenalty?.mode ?? "NONE",
     penaltyValue: s.rental.overduePenalty ? String(s.rental.overduePenalty.mode === "FIXED_PER_DAY" ? s.rental.overduePenalty.amountPerDay / 100 : s.rental.overduePenalty.percent) : "",
-    before: String(s.buffers.beforeHours ?? ""),
     after: String(s.buffers.afterHours ?? ""),
     pickupEnabled: s.pickup.enabled,
     address: s.pickup.address ?? "",
@@ -639,10 +638,8 @@ function SettingsForm({ initial: s, reload }: { initial: Settings; reload: () =>
             ))}
           </div>
           <Field label="Мінімальна оренда, годин"><TextInput inputMode="numeric" value={v.minHours} onChange={(e) => set("minHours", e.target.value)} /></Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Підготовка перед видачею, год"><TextInput inputMode="numeric" value={v.before} onChange={(e) => set("before", e.target.value)} /></Field>
-            <Field label="Огляд/чистка після, год"><TextInput inputMode="numeric" value={v.after} onChange={(e) => set("after", e.target.value)} /></Field>
-          </div>
+          <Field label="Чистка після повернення, год"><TextInput inputMode="numeric" value={v.after} onChange={(e) => set("after", e.target.value)} /></Field>
+          <p className="text-xs text-hint">Стільки часу костюм недоступний після повернення — на огляд і чистку перед наступною видачею.</p>
           <p className="text-sm text-hint">Штраф за прострочення:</p>
           <div className="flex flex-wrap gap-2">
             {[["NONE", "Немає"], ["FIXED_PER_DAY", "Фікс грн/доба"], ["DAY_PRICE_PERCENT", "% добової ціни"]].map(([k, l]) => (
@@ -663,7 +660,7 @@ function SettingsForm({ initial: s, reload }: { initial: Settings; reload: () =>
                       : v.penaltyMode === "FIXED_PER_DAY" ? { mode: "FIXED_PER_DAY", amountPerDay: Math.round(Number(v.penaltyValue.replace(",", ".")) * 100) }
                         : { mode: "DAY_PRICE_PERCENT", percent: Number(v.penaltyValue.replace(",", ".")) },
                 },
-                buffers: { beforeHours: num(v.before), afterHours: num(v.after) },
+                buffers: { beforeHours: 0, afterHours: num(v.after) },
               })
             }
           >
