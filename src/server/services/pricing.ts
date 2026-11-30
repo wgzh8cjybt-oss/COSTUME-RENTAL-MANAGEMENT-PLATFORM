@@ -34,7 +34,14 @@ export type QuantityTier = { quantity: number; dayPrice: Kopecks };
 /** Identical costumes in one booking count together (key = product id); different costumes are not summed. */
 export type QuantityGroup = { key: string; tiers: QuantityTier[] };
 
-export type UnitPrice = { dayPrice: Kopecks; extraDayPrice: Kopecks | null; deposit: Kopecks; quantityGroup?: QuantityGroup | null };
+export type UnitPrice = {
+  dayPrice: Kopecks;
+  extraDayPrice: Kopecks | null;
+  deposit: Kopecks;
+  /** «Завдаток» of this piece (D-063); not part of the rent, counted towards the order. */
+  prepayment?: Kopecks;
+  quantityGroup?: QuantityGroup | null;
+};
 
 /** Owner's table from the database (JSON): valid rows only (from 2 costumes), sorted, one row per quantity. */
 export function parseQuantityTiers(json: unknown): QuantityTier[] {
@@ -84,7 +91,7 @@ type PriceSource = { dayPrice: number | null; extraDayPrice?: number | null; dep
 
 /** Unit override → variant override → product price (D-020). */
 export function resolveUnitPrice(
-  product: { dayPrice: number; extraDayPrice: number | null; deposit: number },
+  product: { dayPrice: number; extraDayPrice: number | null; deposit: number; prepayment?: number },
   variant: PriceSource,
   unit: { dayPriceOverride: number | null; depositOverride: number | null },
 ): UnitPrice {
@@ -92,6 +99,7 @@ export function resolveUnitPrice(
     dayPrice: unit.dayPriceOverride ?? variant.dayPrice ?? product.dayPrice,
     extraDayPrice: variant.extraDayPrice ?? product.extraDayPrice,
     deposit: unit.depositOverride ?? variant.deposit ?? product.deposit,
+    prepayment: product.prepayment ?? 0,
   };
 }
 
@@ -128,6 +136,11 @@ export type Quote = {
   deliveryAmount: Kopecks | null;
   depositAmount: Kopecks;
   totalDue: Kopecks;
+  /**
+   * «Завдаток» (D-063): Σ costume prepayment × pieces, paid when ordering and counted towards totalDue
+   * (not on top of it); never more than totalDue.
+   */
+  prepaymentAmount: Kopecks;
 };
 
 export function buildQuote(input: {
@@ -169,6 +182,8 @@ export function buildQuote(input: {
   const fees = input.rental.fees.map((f) => ({ code: f.code, name: f.name, amount: f.amount }));
   const feesAmount = fees.reduce((s, f) => s + f.amount, 0);
   const depositAmount = units.reduce((s, u) => s + u.deposit, 0);
+  const totalDue = rentAmount + feesAmount + (input.deliveryAmount ?? 0) + depositAmount;
+  const prepaymentAmount = Math.min(totalDue, input.units.reduce((s, u) => s + (u.prepayment ?? 0), 0));
   return {
     billableDays: input.days,
     units,
@@ -182,7 +197,8 @@ export function buildQuote(input: {
     feesAmount,
     deliveryAmount: input.deliveryAmount,
     depositAmount,
-    totalDue: rentAmount + feesAmount + (input.deliveryAmount ?? 0) + depositAmount,
+    totalDue,
+    prepaymentAmount,
   };
 }
 

@@ -404,6 +404,7 @@ export async function createBooking(
           feesAmount: quote.feesAmount,
           deliveryAmount: quote.deliveryAmount,
           depositAmount: quote.depositAmount,
+          prepaymentAmount: quote.prepaymentAmount,
           totalDue: quote.totalDue,
           pricingSnapshot: quote as unknown as Prisma.InputJsonValue,
           idempotencyKey: input.idempotencyKey,

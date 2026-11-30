@@ -20,6 +20,8 @@ import { BookingStatusBadge, PaymentBadge } from "@/ui/status";
 type Quote = {
   billableDays: number; rentSubtotal: number; quantityDiscountAmount?: number; discountPercent: number; discountAmount: number; rentAmount: number;
   feesAmount: number; deliveryAmount: number | null; depositAmount: number; totalDue: number;
+  /** «Завдаток» paid when ordering, part of totalDue (D-063). */
+  prepaymentAmount?: number;
 };
 type Alternatives = {
   otherVariants: Array<{ forVariantId: string; variantId: string; sizeLabel: string; dayPrice: number; deposit: number }>;
@@ -383,6 +385,12 @@ export function CartScreen() {
               <Row label={t("common.deposit")} value={formatMoney(quote.depositAmount)} />
               <div className="my-2 border-t border-line" />
               <Row label={t("common.total")} value={formatMoney(quote.totalDue)} strong />
+              {(quote.prepaymentAmount ?? 0) > 0 && (
+                <>
+                  <Row label={t("cart.prepaymentNow")} value={formatMoney(quote.prepaymentAmount ?? 0)} strong />
+                  <Row label={t("cart.restOnReceipt")} value={formatMoney(quote.totalDue - (quote.prepaymentAmount ?? 0))} />
+                </>
+              )}
               <p className="mt-1 text-xs text-hint">{t("cart.estimateNote")}</p>
             </div>
           </Card>

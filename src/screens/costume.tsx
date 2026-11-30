@@ -15,7 +15,7 @@ import { RangeCalendar } from "@/ui/range-calendar";
 type Variant = { id: string; sizeLabel: string; heightMinCm: number | null; heightMaxCm: number | null; ageCategory: string | null; dayPrice: number; extraDayPrice: number | null; deposit: number };
 type Product = {
   id: string; slug: string; kind: "COSTUME" | "ACCESSORY"; isInflatable: boolean; name: unknown; description: unknown; careInstructions: unknown;
-  color: string | null; dayPrice: number; extraDayPrice: number | null; deposit: number; minDays: number | null; maxDays: number | null;
+  color: string | null; dayPrice: number; extraDayPrice: number | null; deposit: number; prepayment: number; minDays: number | null; maxDays: number | null;
   category: { slug: string; name: unknown } | null;
   /** «Чим більше — тим вигідніше» (D-060). */
   quantityPrices: Array<{ quantity: number; dayPrice: number }>;
@@ -102,6 +102,7 @@ export function CostumeScreen({ slug }: { slug: string }) {
           <p className="text-sm text-hint">{formatMoney(variant.extraDayPrice)} — {t("costume.extraDay")}</p>
         )}
         <p className="text-sm text-hint">{t("common.deposit")}: {formatMoney(variant?.deposit ?? product.deposit)}</p>
+        {product.prepayment > 0 && <p className="text-sm text-hint">{t("costume.prepayment")}: {formatMoney(product.prepayment)}</p>}
         {product.minDays && <p className="text-sm text-hint">{t("costume.minDays")}: {product.minDays}</p>}
       </div>
 

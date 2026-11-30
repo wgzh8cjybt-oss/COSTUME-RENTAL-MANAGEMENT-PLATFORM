@@ -93,7 +93,7 @@ const STATUS_ACTION: Record<string, string> = {
 };
 
 export type PanelBooking = {
-  booking: { id: string; number: string; status: string; deliveryMethod: string; rentAmount: number; depositAmount: number; billableDays: number };
+  booking: { id: string; number: string; status: string; deliveryMethod: string; rentAmount: number; depositAmount: number; prepaymentAmount: number; billableDays: number };
   balances: { charged: number; netPaid: number; depositHeld: number; depositReceived: number } | null;
   actions: {
     transitions: string[];
@@ -106,7 +106,7 @@ export type PanelBooking = {
     waybill: boolean;
     pickupAddress: boolean;
     inspect: Array<{ unitId: string; inventoryNumber: string; inflatable: boolean }>;
-    suggested: { payment: number; deposit: number; depositHeld: number };
+    suggested: { prepayment: number; payment: number; deposit: number; depositHeld: number };
   };
   reminders: { hours: number[]; deadline: string; active: boolean };
   notifications: Array<{ templateKey: string; status: string; createdAt: string; sentAt: string | null }>;
@@ -156,7 +156,7 @@ export function OrderActions({ data, onChange }: { data: PanelBooking; onChange:
       )}
       {a.inspect.map((u) => <InspectForm key={u.unitId} unit={u} busy={busy} onSubmit={(body) => act({ type: "inspect", unitId: u.unitId, ...body }, `Огляд ${u.inventoryNumber} збережено.`)} />)}
       {a.money && <MoneyForm data={data} busy={busy} onSubmit={act} />}
-      {a.prices && <PricesForm key={`${b.rentAmount}:${b.depositAmount}`} data={data} busy={busy} onSubmit={act} />}
+      {a.prices && <PricesForm key={`${b.rentAmount}:${b.depositAmount}:${b.prepaymentAmount}`} data={data} busy={busy} onSubmit={act} />}
       {a.waybill && <WaybillForm busy={busy} onSubmit={(direction, number) => act({ type: "waybill", direction, number }, "ТТН збережено.")} />}
       {a.pickupAddress && <TextAction title="Адреса видачі" placeholder="Нова адреса самовивозу" button="Змінити адресу (клієнт отримає сповіщення)" busy={busy} onSubmit={(address) => act({ type: "pickupAddress", address }, "Адресу оновлено.")} />}
       <RemindersBlock data={data} />
@@ -181,6 +181,7 @@ function PricesForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolea
   const [perDay, setPerDay] = useState(uahText(Math.round(b.rentAmount / days)));
   const [rent, setRent] = useState(uahText(b.rentAmount));
   const [deposit, setDeposit] = useState(uahText(b.depositAmount));
+  const [prepayment, setPrepayment] = useState(uahText(b.prepaymentAmount));
   const [reason, setReason] = useState("");
   const onPerDay = (v: string) => {
     setPerDay(v);
@@ -190,15 +191,16 @@ function PricesForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolea
     setRent(v);
     if (isUah(v)) setPerDay(uahText(Math.round(kop(v) / days)));
   };
-  const valid = isUah(rent) && isUah(deposit) && reason.trim().length >= 3;
-  const changed = valid && (kop(rent) !== b.rentAmount || kop(deposit) !== b.depositAmount);
+  const valid = isUah(rent) && isUah(deposit) && isUah(prepayment) && reason.trim().length >= 3;
+  const changed = valid && (kop(rent) !== b.rentAmount || kop(deposit) !== b.depositAmount || kop(prepayment) !== b.prepaymentAmount);
   const submit = async () => {
-    if (!(await confirmDialog(`Змінити ціни замовлення ${b.number}? Оренда ${rent} ₴, застава ${deposit} ₴. Клієнт отримає сповіщення.`))) return;
+    if (!(await confirmDialog(`Змінити ціни замовлення ${b.number}? Оренда ${rent} ₴, застава ${deposit} ₴, завдаток ${prepayment} ₴. Клієнт отримає сповіщення.`))) return;
     await onSubmit(
       {
         type: "prices",
         ...(kop(rent) !== b.rentAmount ? { rentAmount: kop(rent) } : {}),
         ...(kop(deposit) !== b.depositAmount ? { depositAmount: kop(deposit) } : {}),
+        ...(kop(prepayment) !== b.prepaymentAmount ? { prepaymentAmount: kop(prepayment) } : {}),
         reason: reason.trim(),
       },
       "Ціни замовлення змінено, клієнт отримає сповіщення.",
@@ -209,12 +211,13 @@ function PricesForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolea
       <Card className="space-y-3">
         {manual && <p className="text-sm text-hint">✏️ Змінено вручну: {manual.reason}</p>}
         {!open ? (
-          <Button variant="secondary" block disabled={busy} onClick={() => setOpen(true)}>✏️ Змінити ціну за добу, оренду або заставу</Button>
+          <Button variant="secondary" block disabled={busy} onClick={() => setOpen(true)}>✏️ Змінити ціну за добу, оренду, заставу або завдаток</Button>
         ) : (
           <>
             <Field label="Ціна за добу (за все замовлення), грн"><TextInput inputMode="decimal" value={perDay} onChange={(e) => onPerDay(e.target.value)} /></Field>
             <Field label={`Оренда разом за ${days} ${dobyUk(days, true)}, грн`}><TextInput inputMode="decimal" value={rent} onChange={(e) => onRent(e.target.value)} /></Field>
             <Field label="Застава разом, грн"><TextInput inputMode="decimal" value={deposit} onChange={(e) => setDeposit(e.target.value)} /></Field>
+            <Field label="Завдаток разом, грн"><TextInput inputMode="decimal" value={prepayment} onChange={(e) => setPrepayment(e.target.value)} /></Field>
             <Field label="Причина (бачить лише команда)"><TextInput value={reason} onChange={(e) => setReason(e.target.value)} placeholder="напр. знижка постійному клієнту" /></Field>
             {!valid && (rent !== "" || deposit !== "") && reason.trim().length >= 3 && (
               <p className="px-1 text-xs text-danger">Суми — числа, до копійок: «1436,50».</p>
@@ -235,6 +238,7 @@ function PricesForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolea
 function MoneyForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolean; onSubmit: (b: Record<string, unknown>, ok: string) => Promise<boolean> }) {
   const { suggested, finance } = data.actions;
   const kinds = [
+    ...(suggested.prepayment > 0 ? [{ type: "prepayment", label: "Завдаток отримано", suggested: suggested.prepayment }] : []),
     { type: "payment", label: "Оплата оренди", suggested: suggested.payment },
     { type: "deposit", label: "Застава отримана", suggested: suggested.deposit },
     ...(finance && suggested.depositHeld > 0
@@ -281,7 +285,12 @@ function MoneyForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolean
           </div>
         )}
         <Button block disabled={!valid || busy} onClick={submit}>Зафіксувати</Button>
-        <p className="text-xs text-hint">Застава — не дохід: обліковується окремо. Повторне натискання не створить дубль.</p>
+        <p className="text-xs text-hint">
+          {type === "prepayment"
+            ? "Завдаток зараховується в оплату: спочатку оренда, решта — у заставу. "
+            : ""}
+          Застава — не дохід: обліковується окремо. Повторне натискання не створить дубль.
+        </p>
       </Card>
     </Section>
   );

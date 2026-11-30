@@ -10,7 +10,7 @@ import { cancelBooking, changeBookingPrices, transitionBooking } from "./booking
 import { manualPricesOf } from "./booking/changes";
 import { canTransition, PRE_HANDOVER } from "./booking/status";
 import { addWaybill, updatePickupDetails } from "./delivery";
-import { recordDepositReceived, recordPayment, refundDeposit, withholdDeposit } from "./ledger";
+import { prepaymentDue, recordDepositReceived, recordPayment, recordPrepayment, refundDeposit, withholdDeposit } from "./ledger";
 import { inspectUnit } from "./returns";
 import { getSettings } from "./settings";
 
@@ -55,6 +55,8 @@ export async function getPanelBooking(actor: Actor, bookingId: string) {
         : [],
       manualPrices: manualPricesOf(b.pricingSnapshot),
       suggested: {
+        /** «Завдаток» still to be received (D-063). */
+        prepayment: prepaymentDue(b.prepaymentAmount, balances),
         payment: Math.max(0, balances.charged - balances.netPaid),
         deposit: Math.max(0, b.depositAmount - balances.depositReceived),
         depositHeld: balances.depositHeld,
@@ -78,6 +80,7 @@ export const panelAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("cancel"), reason: z.string().trim().min(2).max(500) }),
   money.extend({ type: z.literal("payment"), method }),
   money.extend({ type: z.literal("deposit"), method }),
+  money.extend({ type: z.literal("prepayment"), method }),
   money.extend({ type: z.literal("depositRefund"), method }),
   money.extend({ type: z.literal("depositWithhold"), reason: z.string().trim().min(3).max(500) }),
   z.object({ type: z.literal("waybill"), direction: z.enum(["OUTBOUND", "RETURN"]), number: z.string() }),
@@ -86,6 +89,7 @@ export const panelAction = z.discriminatedUnion("type", [
     type: z.literal("prices"),
     rentAmount: z.int().min(0).optional(),
     depositAmount: z.int().min(0).optional(),
+    prepaymentAmount: z.int().min(0).optional(),
     reason: z.string().trim().min(3).max(500),
   }),
   z.object({
@@ -120,6 +124,9 @@ export async function performPanelAction(actor: Actor, bookingId: string, raw: P
     case "deposit":
       await recordDepositReceived(actor, { bookingId: id, amount: a.amount, method: a.method, idempotencyKey: a.idempotencyKey });
       return {};
+    case "prepayment":
+      await recordPrepayment(actor, { bookingId: id, amount: a.amount, method: a.method, idempotencyKey: a.idempotencyKey });
+      return {};
     case "depositRefund":
       await refundDeposit(actor, { bookingId: id, amount: a.amount, method: a.method, idempotencyKey: a.idempotencyKey });
       return {};
@@ -133,7 +140,9 @@ export async function performPanelAction(actor: Actor, bookingId: string, raw: P
       await updatePickupDetails(actor, { bookingId: id, address: a.address });
       return {};
     case "prices": {
-      const res = await changeBookingPrices(actor, { bookingId: id, rentAmount: a.rentAmount, depositAmount: a.depositAmount, reason: a.reason });
+      const res = await changeBookingPrices(actor, {
+        bookingId: id, rentAmount: a.rentAmount, depositAmount: a.depositAmount, prepaymentAmount: a.prepaymentAmount, reason: a.reason,
+      });
       return res.changed ? {} : { note: "unchanged" };
     }
     case "inspect": {

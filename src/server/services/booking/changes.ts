@@ -120,9 +120,11 @@ export async function changeBookingDates(actor: Actor, raw: z.input<typeof chang
     // was spread over the slots, so the computed deposit already is the agreed one.
     const manual = manualPricesOf(booking.pricingSnapshot);
     const manualRent = manual?.rentPerDay !== undefined ? Math.round(manual.rentPerDay * days) : null;
-    const quote: Quote = manualRent === null ? computed : {
+    const priced: Quote = manualRent === null ? computed : {
       ...computed, rentAmount: manualRent, discountAmount: Math.max(0, computed.rentSubtotal - manualRent),
     };
+    // The prepayment (D-063) does not depend on the dates: the booking keeps its amount.
+    const quote: Quote = { ...priced, prepaymentAmount: booking.prepaymentAmount };
     // Fees stay as charged at booking time.
     const totalDue = quote.rentAmount + booking.feesAmount + (booking.deliveryAmount ?? 0) + quote.depositAmount;
     const diff = quote.rentAmount - booking.rentAmount;
@@ -215,9 +217,11 @@ export const changePricesInput = z
     rentAmount: z.int().min(0).max(1_000_000_000).optional(),
     /** Deposit for the whole order, kopecks; omitted = unchanged. */
     depositAmount: z.int().min(0).max(1_000_000_000).optional(),
+    /** «Завдаток» for the whole order, kopecks; omitted = unchanged (D-063). */
+    prepaymentAmount: z.int().min(0).max(1_000_000_000).optional(),
     reason: z.string().trim().min(3).max(500),
   })
-  .refine((v) => v.rentAmount !== undefined || v.depositAmount !== undefined, { message: "nothing-to-change" });
+  .refine((v) => v.rentAmount !== undefined || v.depositAmount !== undefined || v.prepaymentAmount !== undefined, { message: "nothing-to-change" });
 
 /**
  * The owner changes the prices of an existing order (D-061): the rent for the whole order — a discount
@@ -246,8 +250,9 @@ export async function changeBookingPrices(actor: Actor, raw: z.input<typeof chan
     }
     const rent = input.rentAmount ?? booking.rentAmount;
     const deposit = input.depositAmount ?? booking.depositAmount;
-    if (rent === booking.rentAmount && deposit === booking.depositAmount) {
-      return { changed: false, rentAmount: rent, depositAmount: deposit, totalDue: booking.totalDue, rentDiff: 0 };
+    const prepayment = input.prepaymentAmount ?? booking.prepaymentAmount;
+    if (rent === booking.rentAmount && deposit === booking.depositAmount && prepayment === booking.prepaymentAmount) {
+      return { changed: false, rentAmount: rent, depositAmount: deposit, prepaymentAmount: prepayment, totalDue: booking.totalDue, rentDiff: 0 };
     }
 
     const diff = rent - booking.rentAmount;
@@ -284,21 +289,24 @@ export async function changeBookingPrices(actor: Actor, raw: z.input<typeof chan
         rentAmount: rent,
         discountAmount: Math.max(0, rentSubtotal - rent),
         depositAmount: deposit,
+        prepaymentAmount: Math.min(prepayment, totalDue),
         totalDue,
-        pricingSnapshot: { ...snapshot, rentAmount: rent, depositAmount: deposit, totalDue, manual } as unknown as Prisma.InputJsonValue,
+        pricingSnapshot: {
+          ...snapshot, rentAmount: rent, depositAmount: deposit, prepaymentAmount: Math.min(prepayment, totalDue), totalDue, manual,
+        } as unknown as Prisma.InputJsonValue,
       },
     });
     await refreshMoneyStatus(tx, booking.id);
     await audit(tx, actor, "booking.change_prices", { type: "Booking", id: booking.id }, {
-      from: { rentAmount: booking.rentAmount, depositAmount: booking.depositAmount },
-      to: { rentAmount: rent, depositAmount: deposit },
+      from: { rentAmount: booking.rentAmount, depositAmount: booking.depositAmount, prepaymentAmount: booking.prepaymentAmount },
+      to: { rentAmount: rent, depositAmount: deposit, prepaymentAmount: Math.min(prepayment, totalDue) },
       reason: input.reason,
     });
     await notifyCustomer(tx, {
       customerId: booking.customerId, bookingId: booking.id, template: Template.BOOKING_PRICES_CHANGED, eventKey: randomUUID(),
       payload: { number: booking.number, rentAmount: rent, depositAmount: deposit },
     });
-    return { changed: true, rentAmount: rent, depositAmount: deposit, totalDue, rentDiff: diff };
+    return { changed: true, rentAmount: rent, depositAmount: deposit, prepaymentAmount: Math.min(prepayment, totalDue), totalDue, rentDiff: diff };
   });
 }
 
@@ -381,6 +389,7 @@ export async function changeBookingItems(actor: Actor, raw: z.input<typeof chang
       where: { id: booking.id },
       data: {
         rentAmount: quote.rentAmount, discountAmount: quote.discountAmount, depositAmount: quote.depositAmount, totalDue, billableDays: days,
+        prepaymentAmount: Math.min(quote.prepaymentAmount, totalDue),
         // Keep the snapshot current (quantity tables for a later date change, D-060).
         pricingSnapshot: { ...quote, fees: (booking.pricingSnapshot as { fees?: unknown })?.fees ?? [], totalDue } as unknown as Prisma.InputJsonValue,
       },

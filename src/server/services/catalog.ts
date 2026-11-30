@@ -111,6 +111,8 @@ const productFields = {
   /** «Чим більше — тим вигідніше» (D-060): 2, 3, 4… of this costume; 1 piece = dayPrice. */
   quantityPrices: quantityPricesInput.optional(),
   deposit: kopecks,
+  /** «Завдаток» per piece, paid when ordering (D-063); independent of the price and the deposit. */
+  prepayment: kopecks.max(100_000_000).optional(),
   minDays: z.int().min(1).optional(),
   maxDays: z.int().min(1).optional(),
   bufferBeforeHours: z.int().min(0).max(24 * 60).optional(),

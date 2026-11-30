@@ -92,6 +92,8 @@ export async function renderClientNotification(
     vars.rent = formatUAH(booking.rentAmount);
     vars.deposit = formatUAH(booking.depositAmount);
     vars.total = formatUAH(booking.totalDue);
+    vars.prepayment = formatUAH(booking.prepaymentAmount);
+    vars.prepaymentLine = booking.prepaymentAmount > 0 ? fill(await botText(db, "prepaymentLine", locale), vars) : "";
     vars.payment = translate(locale, `payment.${booking.paymentStatus}` as MessageKey).toLowerCase();
     vars.address ??= booking.delivery?.pickupAddress ? escapeHtml(booking.delivery.pickupAddress) : "";
     vars.ttn = escapeHtml(booking.delivery?.waybills.find((w) => w.direction === "OUTBOUND")?.number ?? "");

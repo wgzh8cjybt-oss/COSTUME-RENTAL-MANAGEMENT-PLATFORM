@@ -131,6 +131,8 @@ export async function getProductBySlug(slug: string) {
     dayPrice: p.dayPrice,
     extraDayPrice: p.extraDayPrice,
     deposit: p.deposit,
+    /** «Завдаток» per piece, paid when ordering (D-063). */
+    prepayment: p.prepayment,
     minDays: p.minDays,
     maxDays: p.maxDays,
     videoUrl: p.videoUrl,
@@ -225,7 +227,7 @@ export async function getPickupSlots(date: string, now = new Date()) {
 const bookingListSelect = {
   id: true, number: true, status: true, paymentStatus: true, depositStatus: true, deliveryMethod: true,
   startDate: true, endDate: true, pickupAt: true, returnAt: true, totalDue: true, rentAmount: true,
-  depositAmount: true, createdAt: true,
+  depositAmount: true, prepaymentAmount: true, createdAt: true,
   items: { where: { isActive: true }, select: { quantity: true, product: { select: { name: true, slug: true } }, variant: { select: { sizeLabel: true } } } },
 } satisfies Prisma.BookingSelect;
 

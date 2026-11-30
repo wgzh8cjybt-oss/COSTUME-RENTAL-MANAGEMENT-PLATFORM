@@ -11,8 +11,8 @@ type Texts = Record<Locale, string>;
 
 export const NOTIFICATION_TEXTS = {
   "booking.confirmed": {
-    uk: "✅ Бронювання <b>{number}</b> підтверджено!\n\n🗓 {period}\n📦 {method}\n🎭 Оренда: {rent}\n🔒 Застава: {deposit}\n💳 Разом: <b>{total}</b>\n\nОплата: {payment}.{holdLine}\nУсі деталі — у розділі «Мої оренди».",
-    ru: "✅ Бронирование <b>{number}</b> подтверждено!\n\n🗓 {period}\n📦 {method}\n🎭 Аренда: {rent}\n🔒 Залог: {deposit}\n💳 Итого: <b>{total}</b>\n\nОплата: {payment}.{holdLine}\nВсе детали — в разделе «Мои аренды».",
+    uk: "✅ Бронювання <b>{number}</b> підтверджено!\n\n🗓 {period}\n📦 {method}\n🎭 Оренда: {rent}\n🔒 Застава: {deposit}\n💳 Разом: <b>{total}</b>{prepaymentLine}\n\nОплата: {payment}.{holdLine}\nУсі деталі — у розділі «Мої оренди».",
+    ru: "✅ Бронирование <b>{number}</b> подтверждено!\n\n🗓 {period}\n📦 {method}\n🎭 Аренда: {rent}\n🔒 Залог: {deposit}\n💳 Итого: <b>{total}</b>{prepaymentLine}\n\nОплата: {payment}.{holdLine}\nВсе детали — в разделе «Мои аренды».",
   },
   "booking.cancelled": {
     uk: "Бронювання <b>{number}</b> скасовано. Якщо це помилка — напишіть нам тут.",
@@ -35,8 +35,8 @@ export const NOTIFICATION_TEXTS = {
     ru: "💰 Цены бронирования <b>{number}</b> изменены.\nАренда: {rent}, залог: {deposit}, итого: <b>{total}</b>.",
   },
   "payment.awaited": {
-    uk: "💳 Очікуємо оплату за бронювання <b>{number}</b>: <b>{total}</b>.{holdLine}",
-    ru: "💳 Ожидаем оплату за бронирование <b>{number}</b>: <b>{total}</b>.{holdLine}",
+    uk: "💳 Очікуємо оплату за бронювання <b>{number}</b>: <b>{total}</b>.{prepaymentLine}{holdLine}",
+    ru: "💳 Ожидаем оплату за бронирование <b>{number}</b>: <b>{total}</b>.{prepaymentLine}{holdLine}",
   },
   "payment.confirmed": {
     uk: "💜 Оплату {amount} за бронювання <b>{number}</b> отримано. Дякуємо!",
@@ -116,6 +116,10 @@ export const BOT_TEXTS = {
   textOnly: {
     uk: "Поки що ми приймаємо лише текстові повідомлення. Опишіть, будь ласка, питання словами 🙏",
     ru: "Пока мы принимаем только текстовые сообщения. Опишите, пожалуйста, вопрос словами 🙏",
+  },
+  prepaymentLine: {
+    uk: "\n💰 Завдаток: <b>{prepayment}</b> — сплачується при замовленні, решта — при отриманні.",
+    ru: "\n💰 Задаток: <b>{prepayment}</b> — оплачивается при заказе, остаток — при получении.",
   },
   holdLine: { uk: "\n⏳ Оплатіть до {holdUntil}, інакше бронювання скасується автоматично.", ru: "\n⏳ Оплатите до {holdUntil}, иначе бронирование отменится автоматически." },
   returnPickup: { uk: "📍 Поверніть, будь ласка, за адресою: {address}", ru: "📍 Верните, пожалуйста, по адресу: {address}" },

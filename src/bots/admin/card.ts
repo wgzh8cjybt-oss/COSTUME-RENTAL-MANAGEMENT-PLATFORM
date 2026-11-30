@@ -3,6 +3,7 @@ import { dbDateToLocal, formatDate, formatDateTime } from "@/lib/dates";
 import { formatUAH } from "@/lib/money";
 import { dobyUk } from "@/lib/plural";
 import { manualPricesOf } from "@/server/services/booking/changes";
+import { prepaymentDue } from "@/server/services/ledger";
 import { miniAppUrl } from "@/bots/client/render";
 import { translate, type MessageKey } from "@/i18n/dictionaries";
 import type { Actor } from "@/server/auth/actor";
@@ -74,6 +75,10 @@ export function renderCard({ booking: b, balances, canSeeFinance }: AdminBooking
     lines.push(`🎭 ${name} · ${escapeHtml(item.variant.sizeLabel)} × ${item.quantity}${units ? ` — ${escapeHtml(units)}` : ""} · застава ${formatUAH(item.depositAmount)}`);
   }
   lines.push(`💰 Оренда ${formatUAH(b.rentAmount)} · Застава ${formatUAH(b.depositAmount)} · Разом ${formatUAH(b.totalDue)}`);
+  if (b.prepaymentAmount > 0) {
+    const due = prepaymentDue(b.prepaymentAmount, balances);
+    lines.push(`💰 Завдаток ${formatUAH(b.prepaymentAmount)} · ${due > 0 ? `очікуємо ${formatUAH(due)}` : "отримано ✅"}`);
+  }
   const manual = manualPricesOf(b.pricingSnapshot);
   if (manual) lines.push(`✏️ Ціни змінено вручну: ${escapeHtml(manual.reason)}`);
   lines.push(`💳 ${uk(`payment.${b.paymentStatus}`)} · 🔒 ${uk(`deposit.${b.depositStatus}`)}`);

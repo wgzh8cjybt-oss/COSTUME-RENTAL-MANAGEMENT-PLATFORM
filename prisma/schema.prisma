@@ -386,6 +386,9 @@ model Product {
   quantityPrices    Json              @default("[]")
   /// Kopecks per physical unit.
   deposit           Int
+  /// «Завдаток» (prepayment) per piece, kopecks: paid when ordering, counted towards the order (D-063).
+  /// Independent of dayPrice and deposit; 0 = no prepayment.
+  prepayment        Int               @default(0)
   minDays           Int?
   maxDays           Int?
   /// Per-product buffer overrides (hours). Null = global setting.
@@ -655,6 +658,8 @@ model Booking {
   /// Null = not known yet (carrier tariff).
   deliveryAmount  Int?
   depositAmount   Int
+  /// «Завдаток» of the order, kopecks: Σ costume prepayment × pieces at booking time (D-063).
+  prepaymentAmount Int @default(0)
   totalDue        Int
   pricingSnapshot Json
   idempotencyKey  String?

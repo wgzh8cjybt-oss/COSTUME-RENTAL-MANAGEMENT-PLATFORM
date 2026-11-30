@@ -19,6 +19,7 @@ type BookingListItem = {
 };
 type BookingDetail = BookingListItem & {
   billableDays: number; rentAmount: number; discountAmount: number; feesAmount: number; deliveryAmount: number | null; depositAmount: number;
+  prepaymentAmount: number;
   holdExpiresAt: string | null; returnDeadline: string | null; cancelReason: string | null; canCancel: boolean;
   delivery: { method: string; recipientName: string | null; city: string | null; warehouse: string | null; pickupAddress: string | null; pickupInstructions: string | null; waybills: Array<{ direction: string; number: string; trackingStatus: string | null }> } | null;
   statusHistory: Array<{ toStatus: string; createdAt: string }>;
@@ -171,6 +172,7 @@ export function RentalScreen({ id }: { id: string }) {
               {b.feesAmount > 0 && <Row label={t("cart.fees")} value={formatMoney(b.feesAmount)} />}
               <Row label={t("cart.delivery")} value={b.deliveryAmount === null ? t("cart.deliveryTariff") : b.deliveryMethod === "PICKUP" ? t("cart.deliveryPickup") : formatMoney(b.deliveryAmount)} />
               <Row label={t("common.deposit")} value={formatMoney(b.depositAmount)} />
+              {b.prepaymentAmount > 0 && <Row label={t("rental.prepayment")} value={formatMoney(b.prepaymentAmount)} />}
               <div className="my-2 border-t border-line" />
               <Row label={t("common.total")} value={formatMoney(b.totalDue)} strong />
             </Card>

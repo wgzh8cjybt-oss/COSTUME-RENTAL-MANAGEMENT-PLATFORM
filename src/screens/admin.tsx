@@ -177,7 +177,7 @@ function OrdersBody() {
 }
 
 type BookingCard = BookingRow & {
-  depositStatus: string; contactPhone: string; billableDays: number; rentAmount: number; depositAmount: number; comment: string | null;
+  depositStatus: string; contactPhone: string; billableDays: number; rentAmount: number; depositAmount: number; prepaymentAmount: number; comment: string | null;
   customer: { username: string | null; botBlockedAt: string | null };
   items: Array<{ quantity: number; depositAmount: number; product: { name: unknown; sku: string }; variant: { sizeLabel: string }; units: Array<{ unit: { inventoryNumber: string; state: string } }> }>;
   delivery: { pickupAddress: string | null; city: string | null; warehouse: string | null; recipientName: string | null; recipientPhone: string | null; waybills: Array<{ direction: string; number: string }> } | null;
@@ -259,6 +259,12 @@ function OrderSummary({ data }: { data: OrderData }) {
         <Card>
           <Row label="Оренда" value={formatMoney(b.rentAmount)} />
           <Row label="Застава" value={formatMoney(b.depositAmount)} />
+          {b.prepaymentAmount > 0 && (
+            <Row
+              label="Завдаток"
+              value={`${formatMoney(b.prepaymentAmount)} · ${data.actions.suggested.prepayment > 0 ? `очікуємо ${formatMoney(data.actions.suggested.prepayment)}` : "отримано ✅"}`}
+            />
+          )}
           <Row label="Разом" value={formatMoney(b.totalDue)} strong />
           {balances && (
             <>
@@ -318,7 +324,7 @@ function SettingsBody() {
 
 // ───────────────────────────── Catalog ─────────────────────────────
 
-type ProductRow = { id: string; sku: string; name: unknown; status: string; isInflatable: boolean; dayPrice: number; deposit: number; sizes: string[]; units: number; unitsAvailable: number; coverUrl: string | null };
+type ProductRow = { id: string; sku: string; name: unknown; status: string; isInflatable: boolean; dayPrice: number; deposit: number; prepayment: number; sizes: string[]; units: number; unitsAvailable: number; coverUrl: string | null };
 
 const STATUS_LABEL: Record<string, string> = { DRAFT: "Чернетка", PUBLISHED: "Опубліковано", ARCHIVED: "Архів" };
 
@@ -355,7 +361,10 @@ function CatalogBody() {
               <Photo url={p.coverUrl} alt={pick(p.name, locale)} className="h-20 w-16 shrink-0 rounded-2xl" />
               <div className="min-w-0 flex-1">
                 <p className="truncate font-semibold">{pick(p.name, locale)}</p>
-                <p className="text-sm text-hint">{p.sku} · {formatMoney(p.dayPrice)} / доба · застава {formatMoney(p.deposit)}</p>
+                <p className="text-sm text-hint">
+                  {p.sku} · {formatMoney(p.dayPrice)} / доба · застава {formatMoney(p.deposit)}
+                  {p.prepayment > 0 ? ` · завдаток ${formatMoney(p.prepayment)}` : ""}
+                </p>
                 <p className="text-sm text-hint">Розміри: {p.sizes.join(", ") || "—"} · екземплярів {p.unitsAvailable}/{p.units}</p>
                 <Badge tone={p.status === "PUBLISHED" ? "ok" : "neutral"}>{STATUS_LABEL[p.status]}</Badge>
               </div>
@@ -384,6 +393,7 @@ const productSchema = z
     dayPrice: z.string().regex(/^\d+([.,]\d{1,2})?$/, "Ціна за добу, грн"),
     extraDayPrice: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Сума, грн").optional(),
     deposit: z.string().regex(/^\d+([.,]\d{1,2})?$/, "Застава, грн"),
+    prepayment: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Сума, грн").optional(),
     minDays: z.string().regex(/^\d*$/).optional(),
     maxDays: z.string().regex(/^\d*$/).optional(),
     purchaseCost: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/).optional(),
@@ -408,7 +418,7 @@ type ProductForm = z.infer<typeof productSchema>;
 type ProductFull = {
   id: string; sku: string; slug: string; status: string; kind: "COSTUME" | "ACCESSORY"; isInflatable: boolean; name: { uk?: string };
   description: { uk?: string } | null; careInstructions: { uk?: string } | null; color: string | null; categoryId: string | null;
-  dayPrice: number; extraDayPrice: number | null; deposit: number; minDays: number | null; maxDays: number | null; purchaseCost: number | null; isRecommended: boolean;
+  dayPrice: number; extraDayPrice: number | null; deposit: number; prepayment: number; minDays: number | null; maxDays: number | null; purchaseCost: number | null; isRecommended: boolean;
   quantityPrices: Array<{ quantity: number; dayPrice: number }>;
   variants: Array<{ id: string; sizeLabel: string; heightMinCm: number | null; heightMaxCm: number | null; isActive: boolean }>;
   kitComponents: Array<{ name: { uk?: string }; isRequired: boolean; quantity: number }>;
@@ -429,6 +439,7 @@ function toPayload(v: ProductForm) {
     dayPrice: toKopecks(v.dayPrice)!,
     extraDayPrice: toKopecks(v.extraDayPrice),
     deposit: toKopecks(v.deposit)!,
+    prepayment: toKopecks(v.prepayment) ?? 0,
     quantityPrices: filledRows(v.quantityRows).map((r) => ({ quantity: Number(r.quantity), dayPrice: toKopecks(r.price)! })),
     minDays: v.minDays ? Number(v.minDays) : undefined,
     maxDays: v.maxDays ? Number(v.maxDays) : undefined,
@@ -450,15 +461,19 @@ function ProductFields({ form, categories, creating }: { form: ReturnType<typeof
     <Card className="space-y-3">
       <Field label="Назва" error={e.nameUk?.message}><TextInput {...form.register("nameUk")} placeholder="Надувний динозавр" /></Field>
       <Field label="SKU (артикул)" error={e.sku?.message}><TextInput {...form.register("sku")} placeholder="DINO-01" disabled={!creating} /></Field>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 items-end gap-3">
         <Field label="Ціна за добу, грн" error={e.dayPrice?.message}><TextInput inputMode="decimal" {...form.register("dayPrice")} /></Field>
         <Field label="Застава за 1 шт., грн" error={e.deposit?.message}><TextInput inputMode="decimal" {...form.register("deposit")} /></Field>
+        <Field label="Завдаток за 1 шт., грн" error={e.prepayment?.message}><TextInput inputMode="decimal" placeholder="0" {...form.register("prepayment")} /></Field>
         <Field label="Наступні доби, грн" error={e.extraDayPrice?.message}><TextInput inputMode="decimal" placeholder="як перша" {...form.register("extraDayPrice")} /></Field>
         <Field label="Закупівля, грн"><TextInput inputMode="decimal" {...form.register("purchaseCost")} /></Field>
         <Field label="Мін. діб"><TextInput inputMode="numeric" {...form.register("minDays")} /></Field>
         <Field label="Макс. діб"><TextInput inputMode="numeric" {...form.register("maxDays")} /></Field>
       </div>
-      <p className="px-1 text-xs text-hint">Застава повертається клієнту, коли костюм повернули без пошкоджень. Суми — до копійок: «1436,50».</p>
+      <p className="px-1 text-xs text-hint">
+        Застава повертається клієнту, коли костюм повернули без пошкоджень. Завдаток — передоплата при замовленні, не залежить
+        від ціни й застави; зараховується в оплату замовлення. Суми — до копійок: «1436,50».
+      </p>
       <div className="space-y-2 pt-1">
         <p className="px-1 font-semibold">Чим більше — тим вигідніше</p>
         <p className="px-1 text-xs text-hint">
@@ -592,7 +607,7 @@ function ProductEditor({ product: p, categories, reload }: { product: ProductFul
     defaultValues: {
       nameUk: p.name.uk ?? "", sku: p.sku, categoryId: p.categoryId ?? "", isInflatable: p.isInflatable, kind: p.kind,
       descriptionUk: p.description?.uk ?? "", careUk: p.careInstructions?.uk ?? "", color: p.color ?? "",
-      dayPrice: uah(p.dayPrice), extraDayPrice: uah(p.extraDayPrice), deposit: uah(p.deposit),
+      dayPrice: uah(p.dayPrice), extraDayPrice: uah(p.extraDayPrice), deposit: uah(p.deposit), prepayment: p.prepayment ? uah(p.prepayment) : "",
       minDays: p.minDays ? String(p.minDays) : "", maxDays: p.maxDays ? String(p.maxDays) : "",
       purchaseCost: uah(p.purchaseCost), isRecommended: p.isRecommended,
       quantityRows: p.quantityPrices.map((r) => ({ quantity: String(r.quantity), price: uah(r.dayPrice) })),
