@@ -11,6 +11,8 @@ export const Template = {
   BOOKING_CANCELLED: "booking.cancelled",
   BOOKING_DATES_CHANGED: "booking.dates_changed",
   BOOKING_ITEMS_CHANGED: "booking.items_changed",
+  /** The owner changed the rent / deposit of the order by hand (D-061). */
+  BOOKING_PRICES_CHANGED: "booking.prices_changed",
   PAYMENT_AWAITED: "payment.awaited",
   PAYMENT_CONFIRMED: "payment.confirmed",
   DEPOSIT_RECEIVED: "deposit.received",

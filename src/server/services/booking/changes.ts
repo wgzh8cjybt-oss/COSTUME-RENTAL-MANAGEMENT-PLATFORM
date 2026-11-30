@@ -115,7 +115,14 @@ export async function changeBookingDates(actor: Actor, raw: z.input<typeof chang
         quantityGroup: tiers ? { key: item.productId, tiers } : null,
       };
     });
-    const quote = buildQuote({ days, units: unitPrices, rental: settings.rental, deliveryAmount: booking.deliveryAmount });
+    const computed = buildQuote({ days, units: unitPrices, rental: settings.rental, deliveryAmount: booking.deliveryAmount });
+    // Prices changed by hand (D-061): the agreed rent per day stays when the dates move; the deposit
+    // was spread over the slots, so the computed deposit already is the agreed one.
+    const manual = manualPricesOf(booking.pricingSnapshot);
+    const manualRent = manual?.rentPerDay !== undefined ? Math.round(manual.rentPerDay * days) : null;
+    const quote: Quote = manualRent === null ? computed : {
+      ...computed, rentAmount: manualRent, discountAmount: Math.max(0, computed.rentSubtotal - manualRent),
+    };
     // Fees stay as charged at booking time.
     const totalDue = quote.rentAmount + booking.feesAmount + (booking.deliveryAmount ?? 0) + quote.depositAmount;
     const diff = quote.rentAmount - booking.rentAmount;
@@ -142,7 +149,9 @@ export async function changeBookingDates(actor: Actor, raw: z.input<typeof chang
         rentAmount: quote.rentAmount,
         discountAmount: quote.discountAmount,
         totalDue,
-        pricingSnapshot: { ...quote, fees: (booking.pricingSnapshot as { fees?: unknown })?.fees ?? [], totalDue } as unknown as Prisma.InputJsonValue,
+        pricingSnapshot: {
+          ...quote, fees: (booking.pricingSnapshot as { fees?: unknown })?.fees ?? [], totalDue, ...(manual ? { manual } : {}),
+        } as unknown as Prisma.InputJsonValue,
       },
     });
     await refreshMoneyStatus(tx, booking.id);
@@ -164,6 +173,133 @@ function toKyivLocal(instant: Date): string {
   return new Intl.DateTimeFormat("sv-SE", {
     timeZone: "Europe/Kyiv", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
   }).format(instant).replace(" ", "T");
+}
+
+/** A manual price change kept in the price snapshot (D-061). */
+export type ManualPrices = { rentPerDay?: number; depositAmount?: number; reason: string; at: string };
+
+export function manualPricesOf(snapshot: unknown): ManualPrices | null {
+  const m = (snapshot as { manual?: Partial<ManualPrices> } | null)?.manual;
+  if (!m || typeof m !== "object" || typeof m.reason !== "string") return null;
+  return {
+    ...(typeof m.rentPerDay === "number" && Number.isFinite(m.rentPerDay) && m.rentPerDay >= 0 ? { rentPerDay: m.rentPerDay } : {}),
+    ...(typeof m.depositAmount === "number" ? { depositAmount: m.depositAmount } : {}),
+    reason: m.reason,
+    at: typeof m.at === "string" ? m.at : "",
+  };
+}
+
+/**
+ * Splits `total` kopecks in proportion to `weights` (equally when all weights are 0); the parts add up
+ * to `total` exactly (largest remainders get the leftover kopecks, earlier slots first on ties).
+ */
+export function splitProportionally(total: number, weights: number[]): number[] {
+  if (weights.length === 0) return [];
+  const sum = weights.reduce((s, w) => s + w, 0);
+  const raw = weights.map((w) => (sum > 0 ? (total * w) / sum : total / weights.length));
+  const parts = raw.map(Math.floor);
+  let left = total - parts.reduce((s, p) => s + p, 0);
+  const order = raw.map((r, i) => ({ i, frac: r - Math.floor(r) })).sort((a, b) => b.frac - a.frac || a.i - b.i);
+  for (const { i } of order) {
+    if (left <= 0) break;
+    parts[i]! += 1;
+    left -= 1;
+  }
+  return parts;
+}
+
+export const changePricesInput = z
+  .object({
+    bookingId: z.uuid(),
+    /** Rent for the whole order, kopecks; omitted = unchanged. */
+    rentAmount: z.int().min(0).max(1_000_000_000).optional(),
+    /** Deposit for the whole order, kopecks; omitted = unchanged. */
+    depositAmount: z.int().min(0).max(1_000_000_000).optional(),
+    reason: z.string().trim().min(3).max(500),
+  })
+  .refine((v) => v.rentAmount !== undefined || v.depositAmount !== undefined, { message: "nothing-to-change" });
+
+/**
+ * The owner changes the prices of an existing order (D-061): the rent for the whole order — a discount
+ * or a surcharge, posted to the journal as a CHARGE_ADJUSTMENT — and the deposit, spread over the
+ * costumes in proportion to their deposits. A reason is required; the customer is notified.
+ * Setting the same values again changes nothing (safe to repeat).
+ */
+export async function changeBookingPrices(actor: Actor, raw: z.input<typeof changePricesInput>, opts: { now?: Date } = {}) {
+  const input = parseInput(changePricesInput, raw);
+  await authorize(actor, Permission.FINANCE, "booking.change_prices");
+  const now = opts.now ?? new Date();
+  return withTransaction(async (tx) => {
+    await lockBooking(tx, input.bookingId);
+    const booking = await tx.booking.findUniqueOrThrow({
+      where: { id: input.bookingId },
+      include: {
+        items: {
+          where: { isActive: true },
+          orderBy: { sortOrder: "asc" },
+          include: { units: { where: { isActive: true }, orderBy: { createdAt: "asc" } } },
+        },
+      },
+    });
+    if (booking.status === "CANCELLED" || booking.status === "COMPLETED") {
+      throw new DomainError("INVALID_TRANSITION", `Prices cannot be changed in status ${booking.status}`);
+    }
+    const rent = input.rentAmount ?? booking.rentAmount;
+    const deposit = input.depositAmount ?? booking.depositAmount;
+    if (rent === booking.rentAmount && deposit === booking.depositAmount) {
+      return { changed: false, rentAmount: rent, depositAmount: deposit, totalDue: booking.totalDue, rentDiff: 0 };
+    }
+
+    const diff = rent - booking.rentAmount;
+    if (diff !== 0) {
+      await postEntry(tx, actor, { bookingId: booking.id, type: "CHARGE_ADJUSTMENT", amount: diff, reason: `price_changed: ${input.reason}`, occurredAt: now });
+    }
+    if (deposit !== booking.depositAmount) {
+      // Per costume amounts stay consistent with the total (the order card, later date changes).
+      const slots = booking.items.flatMap((i) => i.units);
+      const shares = splitProportionally(deposit, slots.map((x) => x.depositAmount));
+      const shareOf = new Map(slots.map((x, k) => [x.id, shares[k]!]));
+      for (const x of slots) {
+        if (x.depositAmount !== shareOf.get(x.id)) await tx.bookingItemUnit.update({ where: { id: x.id }, data: { depositAmount: shareOf.get(x.id)! } });
+      }
+      for (const item of booking.items) {
+        const sum = item.units.reduce((acc, x) => acc + shareOf.get(x.id)!, 0);
+        if (sum !== item.depositAmount) await tx.bookingItem.update({ where: { id: item.id }, data: { depositAmount: sum } });
+      }
+    }
+
+    const snapshot = (booking.pricingSnapshot ?? {}) as Record<string, unknown>;
+    const previous = manualPricesOf(snapshot);
+    const manual: ManualPrices = {
+      ...(diff !== 0 ? { rentPerDay: rent / booking.billableDays } : previous?.rentPerDay !== undefined ? { rentPerDay: previous.rentPerDay } : {}),
+      ...(deposit !== booking.depositAmount ? { depositAmount: deposit } : previous?.depositAmount !== undefined ? { depositAmount: previous.depositAmount } : {}),
+      reason: input.reason,
+      at: now.toISOString(),
+    };
+    const rentSubtotal = typeof snapshot.rentSubtotal === "number" ? snapshot.rentSubtotal : booking.rentAmount + booking.discountAmount;
+    const totalDue = rent + booking.feesAmount + (booking.deliveryAmount ?? 0) + deposit;
+    await tx.booking.update({
+      where: { id: booking.id },
+      data: {
+        rentAmount: rent,
+        discountAmount: Math.max(0, rentSubtotal - rent),
+        depositAmount: deposit,
+        totalDue,
+        pricingSnapshot: { ...snapshot, rentAmount: rent, depositAmount: deposit, totalDue, manual } as unknown as Prisma.InputJsonValue,
+      },
+    });
+    await refreshMoneyStatus(tx, booking.id);
+    await audit(tx, actor, "booking.change_prices", { type: "Booking", id: booking.id }, {
+      from: { rentAmount: booking.rentAmount, depositAmount: booking.depositAmount },
+      to: { rentAmount: rent, depositAmount: deposit },
+      reason: input.reason,
+    });
+    await notifyCustomer(tx, {
+      customerId: booking.customerId, bookingId: booking.id, template: Template.BOOKING_PRICES_CHANGED, eventKey: randomUUID(),
+      payload: { number: booking.number, rentAmount: rent, depositAmount: deposit },
+    });
+    return { changed: true, rentAmount: rent, depositAmount: deposit, totalDue, rentDiff: diff };
+  });
 }
 
 export const changeItemsInput = z.object({

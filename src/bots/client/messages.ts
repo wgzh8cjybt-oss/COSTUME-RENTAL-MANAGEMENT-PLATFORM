@@ -30,6 +30,10 @@ export const NOTIFICATION_TEXTS = {
     uk: "🧺 Склад бронювання <b>{number}</b> змінено.\nОренда: {rent}, застава: {deposit}, разом: <b>{total}</b>.",
     ru: "🧺 Состав бронирования <b>{number}</b> изменён.\nАренда: {rent}, залог: {deposit}, итого: <b>{total}</b>.",
   },
+  "booking.prices_changed": {
+    uk: "💰 Ціни бронювання <b>{number}</b> змінено.\nОренда: {rent}, застава: {deposit}, разом: <b>{total}</b>.",
+    ru: "💰 Цены бронирования <b>{number}</b> изменены.\nАренда: {rent}, залог: {deposit}, итого: <b>{total}</b>.",
+  },
   "payment.awaited": {
     uk: "💳 Очікуємо оплату за бронювання <b>{number}</b>: <b>{total}</b>.{holdLine}",
     ru: "💳 Ожидаем оплату за бронирование <b>{number}</b>: <b>{total}</b>.{holdLine}",

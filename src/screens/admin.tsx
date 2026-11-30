@@ -8,7 +8,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { api, ApiError } from "@/client/api";
 import { useApp, useTelegramBack } from "@/client/app-context";
-import { formatDate, formatDateTime, formatMoney, pick } from "@/client/format";
+import { dobyUk, formatDate, formatDateTime, formatMoney, pick } from "@/client/format";
 import { useFetch } from "@/client/use-fetch";
 import { confirmDialog, haptic } from "@/client/telegram";
 import type { MessageKey } from "@/i18n/dictionaries";
@@ -225,7 +225,7 @@ function OrderSummary({ data }: { data: OrderData }) {
         </div>
         <Row label="Клієнт" value={`${b.contactName}${b.customer.username ? ` (@${b.customer.username})` : ""}`} />
         <Row label="Телефон" value={<a className="text-link" href={`tel:${b.contactPhone}`}>{b.contactPhone}</a>} />
-        <Row label="Період" value={`${periodOf(b)} · ${b.billableDays} діб`} />
+        <Row label="Період" value={`${periodOf(b)} · ${b.billableDays} ${dobyUk(b.billableDays)}`} />
         {b.customer.botBlockedAt && <Notice tone="warn">Клієнт заблокував бота — сповіщення не доходять.</Notice>}
       </Card>
       <Section title="Костюми">

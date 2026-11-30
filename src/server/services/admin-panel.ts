@@ -6,7 +6,8 @@ import { hasPermission, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
 import { parseInput } from "@/server/validation";
 import { getAdminBooking } from "./admin-queries";
-import { cancelBooking, transitionBooking } from "./booking";
+import { cancelBooking, changeBookingPrices, transitionBooking } from "./booking";
+import { manualPricesOf } from "./booking/changes";
 import { canTransition, PRE_HANDOVER } from "./booking/status";
 import { addWaybill, updatePickupDetails } from "./delivery";
 import { recordDepositReceived, recordPayment, refundDeposit, withholdDeposit } from "./ledger";
@@ -43,6 +44,8 @@ export async function getPanelBooking(actor: Actor, bookingId: string) {
       canCancel: canTransition(status, "CANCELLED", b.deliveryMethod),
       money: hasPermission(actor, Permission.PAYMENTS_RECORD) && status !== "CANCELLED",
       finance: hasPermission(actor, Permission.FINANCE),
+      /** Change the rent / deposit of this order by hand (D-061). */
+      prices: open && hasPermission(actor, Permission.FINANCE),
       waybill: open && b.deliveryMethod === "NOVA_POSHTA",
       pickupAddress: open && b.deliveryMethod === "PICKUP",
       inspect: (status === "RETURNED" || status === "INSPECTION") && hasPermission(actor, Permission.INVENTORY_MANAGE)
@@ -50,6 +53,7 @@ export async function getPanelBooking(actor: Actor, bookingId: string) {
             unitId: u.unit.id, inventoryNumber: u.unit.inventoryNumber, inflatable: i.product.isInflatable,
           })))
         : [],
+      manualPrices: manualPricesOf(b.pricingSnapshot),
       suggested: {
         payment: Math.max(0, balances.charged - balances.netPaid),
         deposit: Math.max(0, b.depositAmount - balances.depositReceived),
@@ -78,6 +82,12 @@ export const panelAction = z.discriminatedUnion("type", [
   money.extend({ type: z.literal("depositWithhold"), reason: z.string().trim().min(3).max(500) }),
   z.object({ type: z.literal("waybill"), direction: z.enum(["OUTBOUND", "RETURN"]), number: z.string() }),
   z.object({ type: z.literal("pickupAddress"), address: z.string() }),
+  z.object({
+    type: z.literal("prices"),
+    rentAmount: z.int().min(0).optional(),
+    depositAmount: z.int().min(0).optional(),
+    reason: z.string().trim().min(3).max(500),
+  }),
   z.object({
     type: z.literal("inspect"),
     unitId: z.uuid(),
@@ -122,6 +132,10 @@ export async function performPanelAction(actor: Actor, bookingId: string, raw: P
     case "pickupAddress":
       await updatePickupDetails(actor, { bookingId: id, address: a.address });
       return {};
+    case "prices": {
+      const res = await changeBookingPrices(actor, { bookingId: id, rentAmount: a.rentAmount, depositAmount: a.depositAmount, reason: a.reason });
+      return res.changed ? {} : { note: "unchanged" };
+    }
     case "inspect": {
       const { type: _t, ...rest } = a;
       void _t;

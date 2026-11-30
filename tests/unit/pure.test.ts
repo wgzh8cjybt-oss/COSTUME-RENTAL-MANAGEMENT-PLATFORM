@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { kyivLocalToInstant, wallClockMinutes } from "@/lib/dates";
 import { normalizeUaPhone } from "@/lib/phone";
 import { formatUAH, percentOf } from "@/lib/money";
-import { formatMoney } from "@/client/format";
+import { dobyUk, formatMoney } from "@/client/format";
 import { billableDays, buildQuote, computeOverduePenalty, lateDaysBetween } from "@/server/services/pricing";
 import { computeBalances, deriveDepositStatus, derivePaymentStatus } from "@/server/services/ledger";
 import { canTransition } from "@/server/services/booking/status";
@@ -59,6 +59,11 @@ describe("quote", () => {
     expect(computeOverduePenalty({ mode: "FIXED_PER_DAY", amountPerDay: 10_000 }, 2, [80_000, 50_000])).toBe(40_000);
     expect(computeOverduePenalty({ mode: "DAY_PRICE_PERCENT", percent: 50 }, 3, [80_000])).toBe(120_000);
     expect(lateDaysBetween(new Date("2026-12-12T08:00:00Z"), new Date("2026-12-13T14:00:00Z"))).toBe(2);
+  });
+  it("Ukrainian «доба» after numbers", () => {
+    expect([1, 2, 4, 5, 11, 12, 21, 22, 25].map((n) => dobyUk(n))).toEqual(["доба", "доби", "доби", "діб", "діб", "діб", "доба", "доби", "діб"]);
+    expect(dobyUk(1, true)).toBe("добу");
+    expect(dobyUk(21, true)).toBe("добу");
   });
   it("money is shown with kopecks only when there are any", () => {
     const plain = (s: string) => s.replace(/\s/g, " ");

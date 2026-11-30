@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { api, ApiError } from "@/client/api";
-import { formatDateTime, formatMoney } from "@/client/format";
+import { dobyUk, formatDateTime, formatMoney } from "@/client/format";
 import { useFetch } from "@/client/use-fetch";
 import { confirmDialog, haptic } from "@/client/telegram";
 import { hoursList, notificationLabel } from "@/i18n/notification-labels";
@@ -93,13 +93,16 @@ const STATUS_ACTION: Record<string, string> = {
 };
 
 export type PanelBooking = {
-  booking: { id: string; number: string; status: string; deliveryMethod: string };
+  booking: { id: string; number: string; status: string; deliveryMethod: string; rentAmount: number; depositAmount: number; billableDays: number };
   balances: { charged: number; netPaid: number; depositHeld: number; depositReceived: number } | null;
   actions: {
     transitions: string[];
     canCancel: boolean;
     money: boolean;
     finance: boolean;
+    /** Change the rent / deposit of the order by hand (D-061). */
+    prices: boolean;
+    manualPrices: { rentPerDay?: number; depositAmount?: number; reason: string; at: string } | null;
     waybill: boolean;
     pickupAddress: boolean;
     inspect: Array<{ unitId: string; inventoryNumber: string; inflatable: boolean }>;
@@ -153,11 +156,79 @@ export function OrderActions({ data, onChange }: { data: PanelBooking; onChange:
       )}
       {a.inspect.map((u) => <InspectForm key={u.unitId} unit={u} busy={busy} onSubmit={(body) => act({ type: "inspect", unitId: u.unitId, ...body }, `Огляд ${u.inventoryNumber} збережено.`)} />)}
       {a.money && <MoneyForm data={data} busy={busy} onSubmit={act} />}
+      {a.prices && <PricesForm key={`${b.rentAmount}:${b.depositAmount}`} data={data} busy={busy} onSubmit={act} />}
       {a.waybill && <WaybillForm busy={busy} onSubmit={(direction, number) => act({ type: "waybill", direction, number }, "ТТН збережено.")} />}
       {a.pickupAddress && <TextAction title="Адреса видачі" placeholder="Нова адреса самовивозу" button="Змінити адресу (клієнт отримає сповіщення)" busy={busy} onSubmit={(address) => act({ type: "pickupAddress", address }, "Адресу оновлено.")} />}
       <RemindersBlock data={data} />
       {a.canCancel && <CancelBlock busy={busy} onCancel={(reason) => act({ type: "cancel", reason }, "Бронювання скасовано, клієнт отримає сповіщення.")} />}
     </div>
+  );
+}
+
+/** Kopecks → the text the owner types: "1400" or "1436,50". */
+const uahText = (kopecks: number) => (kopecks % 100 === 0 ? String(kopecks / 100) : (kopecks / 100).toFixed(2).replace(".", ","));
+const isUah = (v: string) => /^\d+([.,]\d{1,2})?$/.test(v.replace(/\s/g, ""));
+
+/**
+ * The owner changes the prices of this order (D-061): price per day for the whole order and the rent
+ * are linked (one recalculates the other), the deposit for the whole order, a required reason.
+ */
+function PricesForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolean; onSubmit: (b: Record<string, unknown>, ok: string) => Promise<boolean> }) {
+  const b = data.booking;
+  const days = b.billableDays;
+  const manual = data.actions.manualPrices;
+  const [open, setOpen] = useState(false);
+  const [perDay, setPerDay] = useState(uahText(Math.round(b.rentAmount / days)));
+  const [rent, setRent] = useState(uahText(b.rentAmount));
+  const [deposit, setDeposit] = useState(uahText(b.depositAmount));
+  const [reason, setReason] = useState("");
+  const onPerDay = (v: string) => {
+    setPerDay(v);
+    if (isUah(v)) setRent(uahText(kop(v) * days));
+  };
+  const onRent = (v: string) => {
+    setRent(v);
+    if (isUah(v)) setPerDay(uahText(Math.round(kop(v) / days)));
+  };
+  const valid = isUah(rent) && isUah(deposit) && reason.trim().length >= 3;
+  const changed = valid && (kop(rent) !== b.rentAmount || kop(deposit) !== b.depositAmount);
+  const submit = async () => {
+    if (!(await confirmDialog(`Змінити ціни замовлення ${b.number}? Оренда ${rent} ₴, застава ${deposit} ₴. Клієнт отримає сповіщення.`))) return;
+    await onSubmit(
+      {
+        type: "prices",
+        ...(kop(rent) !== b.rentAmount ? { rentAmount: kop(rent) } : {}),
+        ...(kop(deposit) !== b.depositAmount ? { depositAmount: kop(deposit) } : {}),
+        reason: reason.trim(),
+      },
+      "Ціни замовлення змінено, клієнт отримає сповіщення.",
+    );
+  };
+  return (
+    <Section title="Ціни замовлення">
+      <Card className="space-y-3">
+        {manual && <p className="text-sm text-hint">✏️ Змінено вручну: {manual.reason}</p>}
+        {!open ? (
+          <Button variant="secondary" block disabled={busy} onClick={() => setOpen(true)}>✏️ Змінити ціну за добу, оренду або заставу</Button>
+        ) : (
+          <>
+            <Field label="Ціна за добу (за все замовлення), грн"><TextInput inputMode="decimal" value={perDay} onChange={(e) => onPerDay(e.target.value)} /></Field>
+            <Field label={`Оренда разом за ${days} ${dobyUk(days, true)}, грн`}><TextInput inputMode="decimal" value={rent} onChange={(e) => onRent(e.target.value)} /></Field>
+            <Field label="Застава разом, грн"><TextInput inputMode="decimal" value={deposit} onChange={(e) => setDeposit(e.target.value)} /></Field>
+            <Field label="Причина (бачить лише команда)"><TextInput value={reason} onChange={(e) => setReason(e.target.value)} placeholder="напр. знижка постійному клієнту" /></Field>
+            {!valid && (rent !== "" || deposit !== "") && reason.trim().length >= 3 && (
+              <p className="px-1 text-xs text-danger">Суми — числа, до копійок: «1436,50».</p>
+            )}
+            <Button block disabled={!changed || busy} onClick={submit}>Зберегти нові ціни</Button>
+            <Button variant="ghost" block disabled={busy} onClick={() => setOpen(false)}>Скасувати</Button>
+            <p className="text-xs text-hint">
+              Різниця в оренді записується в облік як коригування. Застава розподіляється між костюмами. Якщо потім
+              перенести дати — збережеться ця ціна за добу; якщо змінити склад — ціни порахуються заново з каталогу.
+            </p>
+          </>
+        )}
+      </Card>
+    </Section>
   );
 }
 

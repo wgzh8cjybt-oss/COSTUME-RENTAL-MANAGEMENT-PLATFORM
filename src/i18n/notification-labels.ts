@@ -7,6 +7,7 @@ const LABELS: Record<string, { uk: string; ru: string }> = {
   "booking.hold_expired": { uk: "Скасовано без оплати", ru: "Отменено без оплаты" },
   "booking.dates_changed": { uk: "Змінено дати", ru: "Изменены даты" },
   "booking.items_changed": { uk: "Змінено склад", ru: "Изменён состав" },
+  "booking.prices_changed": { uk: "Змінено ціни", ru: "Изменены цены" },
   "payment.awaited": { uk: "Очікуємо оплату", ru: "Ожидаем оплату" },
   "payment.confirmed": { uk: "Оплату отримано", ru: "Оплата получена" },
   "deposit.received": { uk: "Заставу отримано", ru: "Залог получен" },

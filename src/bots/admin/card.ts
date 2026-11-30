@@ -1,6 +1,7 @@
 import type { BookingStatus } from "@/generated/prisma/enums";
 import { dbDateToLocal, formatDate, formatDateTime } from "@/lib/dates";
 import { formatUAH } from "@/lib/money";
+import { manualPricesOf } from "@/server/services/booking/changes";
 import { translate, type MessageKey } from "@/i18n/dictionaries";
 import type { Actor } from "@/server/auth/actor";
 import { hasPermission, Permission } from "@/server/auth/permissions";
@@ -71,6 +72,8 @@ export function renderCard({ booking: b, balances, canSeeFinance }: AdminBooking
     lines.push(`🎭 ${name} · ${escapeHtml(item.variant.sizeLabel)} × ${item.quantity}${units ? ` — ${escapeHtml(units)}` : ""} · застава ${formatUAH(item.depositAmount)}`);
   }
   lines.push(`💰 Оренда ${formatUAH(b.rentAmount)} · Застава ${formatUAH(b.depositAmount)} · Разом ${formatUAH(b.totalDue)}`);
+  const manual = manualPricesOf(b.pricingSnapshot);
+  if (manual) lines.push(`✏️ Ціни змінено вручну: ${escapeHtml(manual.reason)}`);
   lines.push(`💳 ${uk(`payment.${b.paymentStatus}`)} · 🔒 ${uk(`deposit.${b.depositStatus}`)}`);
   if (canSeeFinance) {
     lines.push(`   Сплачено: ${formatUAH(balances.netPaid)} з ${formatUAH(balances.charged)} · застава на руках: ${formatUAH(balances.depositHeld)}`);
