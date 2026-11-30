@@ -75,9 +75,10 @@ describe("client bot updates (stage 6A)", () => {
 
     process.env.APP_BASE_URL = "https://miniapp.example.test";
     await processClientUpdate(textUpdate("/start", {}, user({ language_code: "ru", id: 900100201 })), tg.api);
-    // /start = greeting + (no questionnaire yet) an invitation to fill it in (stage 6C).
-    msg = tg.messages().find((m) => String(m.body.text).includes("Здравствуйте! Это"))!.body;
-    expect(String(tg.messages().at(-1)!.body.text)).toContain("Оставьте, пожалуйста, свои контакты");
+    // /start = greeting only: nothing is asked up front, contacts come at checkout (D-058).
+    expect(tg.messages()).toHaveLength(2);
+    msg = tg.messages()[1]!.body;
+    expect(String(msg.text)).toContain("Здравствуйте! Это");
     expect(JSON.stringify(msg.reply_markup)).toContain("https://miniapp.example.test/");
   });
 

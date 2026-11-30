@@ -8,6 +8,7 @@ import { settingsSchema } from "@/server/services/settings";
 import { updatePickupDetails } from "@/server/services/delivery";
 import { createCategory } from "@/server/services/catalog";
 import * as meBookings from "@/app/api/me/bookings/route";
+import * as meRoute from "@/app/api/me/route";
 import * as meBooking from "@/app/api/me/bookings/[id]/route";
 import * as meCancel from "@/app/api/me/bookings/[id]/cancel/route";
 import * as products from "@/app/api/storefront/products/route";
@@ -114,6 +115,31 @@ describe("Mini App API (stage 3)", () => {
     const costume = await makeCostume(owner, { units: 1 });
     return { owner, costume };
   }
+
+  it("checkout is the only place contacts are asked: name, surname, phone, optional news consent (D-058)", async () => {
+    const { costume } = await setup();
+    const base = { deliveryMethod: "PICKUP", items: [{ variantId: costume.variant(), quantity: 1 }], contactPhone: "0671234567" };
+    const post = (extra: Record<string, unknown>) =>
+      meBookings.POST(req("/api/me/bookings", { method: "POST", body: JSON.stringify({ ...base, idempotencyKey: randomUUID(), ...extra }) }));
+    const contacts = { contactName: "Олена Шевченко", contactFirstName: "Олена", contactLastName: "Шевченко" };
+
+    expect((await post({ ...PICKUP, ...contacts, marketingConsent: false })).status).toBe(201);
+    let c = await db().customer.findUniqueOrThrow({ where: { telegramId: BigInt(USER.id) } });
+    expect(c).toMatchObject({ profileFirstName: "Олена", profileLastName: "Шевченко", phone: "+380671234567", marketingConsent: false });
+    expect(c.profileCompletedAt).not.toBeNull();
+
+    expect((await post({ pickupAt: "2027-02-08T10:00", returnAt: "2027-02-10T10:00", ...contacts, marketingConsent: true })).status).toBe(201);
+    c = await db().customer.findUniqueOrThrow({ where: { id: c.id } });
+    expect(c.marketingConsent).toBe(true);
+    expect((await db().auditLog.findFirstOrThrow({ where: { entityId: c.id, action: "customer.marketing_consent" } })).data).toEqual({ via: "checkout" });
+    const me = await (await meRoute.GET(req("/api/me"))).json();
+    expect(me.customer).toMatchObject({ firstName: "Олена", lastName: "Шевченко", phone: "+380671234567", marketingConsent: true });
+
+    // An unticked box on the next order never unsubscribes; invalid names do not break the booking.
+    expect((await post({ pickupAt: "2027-02-15T10:00", returnAt: "2027-02-17T10:00", contactName: "Олена Ш", contactFirstName: "http://x", contactLastName: "1", marketingConsent: false })).status).toBe(201);
+    c = await db().customer.findUniqueOrThrow({ where: { id: c.id } });
+    expect(c).toMatchObject({ marketingConsent: true, profileFirstName: "Олена", profileLastName: "Шевченко" });
+  });
 
   it("booking needs a verified Telegram session; identity never comes from the body", async () => {
     const { costume } = await setup();

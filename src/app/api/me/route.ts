@@ -13,6 +13,7 @@ export const GET = route(async (request: Request) => {
       firstName: customer.profileFirstName ?? customer.firstName,
       lastName: customer.profileLastName ?? customer.lastName,
       phone: customer.phone,
+      marketingConsent: customer.marketingConsent,
       locale: customer.locale,
     },
   });

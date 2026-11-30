@@ -67,6 +67,8 @@ export function CartScreen() {
   const [slots, setSlots] = useState<{ start: string[] | null; end: string[] | null }>({ start: null, end: null });
   const [checkState, setCheckState] = useState<{ key: string; value: Check } | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  /** Already subscribed to news: the optional checkbox is not shown again. */
+  const [subscribed, setSubscribed] = useState(false);
   const [success, setSuccess] = useState<BookingCard | null>(null);
 
   const method = period.method;
@@ -148,8 +150,10 @@ export function CartScreen() {
     const optional = z.string().trim().optional();
     return z
       .object({
-        contactName: z.string().trim().min(2, "validation.name"),
+        contactFirstName: z.string().trim().min(1, "validation.name").max(60, "validation.name"),
+        contactLastName: z.string().trim().min(1, "validation.lastName").max(60, "validation.lastName"),
         contactPhone: phone,
+        marketingConsent: z.boolean().optional(),
         comment: z.string().max(1000).optional(),
         recipientName: optional,
         recipientPhone: optional,
@@ -173,10 +177,11 @@ export function CartScreen() {
 
   useEffect(() => {
     if (!inTelegram) return;
-    api.get<{ customer: { firstName: string | null; lastName: string | null; phone: string | null } }>("/api/me").then(({ customer }) => {
-      const full = [customer.firstName, customer.lastName].filter(Boolean).join(" ");
-      if (full && !form.getValues("contactName")) form.setValue("contactName", full);
+    api.get<{ customer: { firstName: string | null; lastName: string | null; phone: string | null; marketingConsent?: boolean } }>("/api/me").then(({ customer }) => {
+      if (customer.firstName && !form.getValues("contactFirstName")) form.setValue("contactFirstName", customer.firstName);
+      if (customer.lastName && !form.getValues("contactLastName")) form.setValue("contactLastName", customer.lastName);
       if (customer.phone && !form.getValues("contactPhone")) form.setValue("contactPhone", customer.phone);
+      setSubscribed(Boolean(customer.marketingConsent));
     }).catch(() => undefined);
   }, [inTelegram, form]);
 
@@ -188,8 +193,12 @@ export function CartScreen() {
       const res = await api.post<{ bookingId: string; number: string }>("/api/me/bookings", {
         ...requestBody,
         idempotencyKey: checkoutKey(signature),
-        contactName: values.contactName,
+        // Contacts are asked only here, at the very end (owner's rule, D-058).
+        contactName: `${values.contactFirstName.trim()} ${values.contactLastName.trim()}`,
+        contactFirstName: values.contactFirstName.trim(),
+        contactLastName: values.contactLastName.trim(),
         contactPhone: values.contactPhone,
+        marketingConsent: values.marketingConsent === true,
         comment: values.comment || undefined,
         locale,
         ...(method === "NOVA_POSHTA"
@@ -374,15 +383,29 @@ export function CartScreen() {
           <form id="checkout" onSubmit={onSubmit} className="space-y-5" noValidate>
             <Section title={t("cart.contacts")}>
               <Card className="space-y-3">
-                <Field label={t("cart.name")} error={err("contactName")}>
-                  <TextInput autoComplete="name" {...form.register("contactName")} />
-                </Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label={t("cart.firstName")} error={err("contactFirstName")}>
+                    <TextInput autoComplete="given-name" {...form.register("contactFirstName")} />
+                  </Field>
+                  <Field label={t("cart.lastName")} error={err("contactLastName")}>
+                    <TextInput autoComplete="family-name" {...form.register("contactLastName")} />
+                  </Field>
+                </div>
                 <Field label={t("cart.phone")} error={err("contactPhone")}>
                   <TextInput type="tel" inputMode="tel" autoComplete="tel" placeholder="+380" {...form.register("contactPhone")} />
                 </Field>
                 <Field label={t("cart.comment")}>
                   <TextArea {...form.register("comment")} />
                 </Field>
+                {!subscribed && (
+                  <label className="flex items-start gap-3 py-1 text-[15px]">
+                    <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--brand)]" {...form.register("marketingConsent")} />
+                    <span>
+                      {t("cart.marketing")}
+                      <span className="block text-xs text-hint">{t("cart.marketingNote")}</span>
+                    </span>
+                  </label>
+                )}
               </Card>
             </Section>
             {method === "NOVA_POSHTA" && (

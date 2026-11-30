@@ -29,7 +29,6 @@ import {
   isGroupChat,
   memberJoined,
   memberLeft,
-  profileInvite,
   saveSharedPhone,
   showProfile,
   startQuestionnaire,
@@ -176,17 +175,11 @@ async function handleCommand(tx: Tx, chatId: number, customer: Customer, text: s
       return changeSubscription(tx, chatId, customer, false, "command");
     case "/cancel":
       return [{ kind: "message", chatId, text: await botText(tx, "profileLater", customer.locale), replyMarkup: { remove_keyboard: true } }];
-    default: {
-      // /start (and anything unknown): greeting; people without a questionnaire are invited to fill it in.
-      // Coming from the group (/start g) the questionnaire starts right away.
-      const out = [await greeting(tx, chatId, customer)];
-      if (!customer.profileCompletedAt) {
-        out.push(...(command === "/start" && payload === "g"
-          ? await startQuestionnaire(tx, chatId, customer)
-          : [await profileInvite(tx, chatId, customer.locale)]));
-      }
-      return out;
-    }
+    default:
+      // /start (also /start g from the group) and anything unknown: greeting and the catalog only.
+      // Nothing is asked up front — contacts are collected at checkout (owner's rule, D-058).
+      void payload;
+      return [await greeting(tx, chatId, customer)];
   }
 }
 

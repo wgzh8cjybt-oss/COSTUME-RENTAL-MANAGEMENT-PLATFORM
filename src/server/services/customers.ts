@@ -29,11 +29,19 @@ export const subscribedWhere: Prisma.CustomerWhereInput = {
   anonymizedAt: null,
 };
 
+/** Letters (any alphabet), apostrophes, hyphens and spaces; 1–60 characters. */
+export function cleanName(value: string | null | undefined): string | null {
+  const t = (value ?? "").trim().replace(/\s+/g, " ");
+  return t.length >= 1 && t.length <= 60 && /^\p{L}[\p{L}\p{M}'’ʼ\- ]*$/u.test(t) ? t : null;
+}
+
+export type ConsentVia = "checkout" | "questionnaire" | "command" | "profile" | "broadcast_button";
+
 export async function setMarketingConsent(
   tx: Tx,
   customerId: string,
   consent: boolean,
-  via: "questionnaire" | "command" | "profile" | "broadcast_button",
+  via: ConsentVia,
   now = new Date(),
 ): Promise<void> {
   const current = await tx.customer.findUniqueOrThrow({ where: { id: customerId }, select: { marketingConsent: true } });
@@ -67,6 +75,29 @@ export async function saveProfile(
       profileCompletedAt: now,
     },
   });
+}
+
+/**
+ * Contacts are asked only at checkout (owner's rule): the booking's name / surname become the customer's
+ * profile, and the optional «news and promotions» checkbox gives consent. An unticked box never
+ * unsubscribes someone who already agreed. The phone is saved by the booking itself.
+ */
+export async function saveCheckoutProfile(
+  tx: Tx,
+  customerId: string,
+  input: { firstName?: unknown; lastName?: unknown; marketingConsent?: unknown },
+  now = new Date(),
+): Promise<void> {
+  const firstName = cleanName(typeof input.firstName === "string" ? input.firstName : null);
+  const lastName = cleanName(typeof input.lastName === "string" ? input.lastName : null);
+  if (firstName && lastName) {
+    const c = await tx.customer.findUniqueOrThrow({ where: { id: customerId }, select: { profileCompletedAt: true } });
+    await tx.customer.update({
+      where: { id: customerId },
+      data: { profileFirstName: firstName, profileLastName: lastName, profileCompletedAt: c.profileCompletedAt ?? now },
+    });
+  }
+  if (input.marketingConsent === true) await setMarketingConsent(tx, customerId, true, "checkout", now);
 }
 
 const OPEN_STATUSES_EXCLUDED = ["COMPLETED", "CANCELLED"] as const;

@@ -53,7 +53,7 @@ const customerOf = (user: TelegramUser) => db().customer.findUniqueOrThrow({ whe
 /** Runs the whole questionnaire for a person and returns the fake Telegram used. */
 async function fillQuestionnaire(user: TelegramUser, consent: "mk:yes" | "mk:no" = "mk:yes") {
   const tg = fakeTelegram(respond);
-  for (const u of [text(user, "/start g"), press(user, "pf:first"), text(user, "Ковальчук"), contact(user, "380671234567"), press(user, consent)]) {
+  for (const u of [text(user, "/start g"), press(user, "pf:start"), press(user, "pf:first"), text(user, "Ковальчук"), contact(user, "380671234567"), press(user, consent)]) {
     await processClientUpdate(u, tg.api);
   }
   return tg;
@@ -124,8 +124,15 @@ describe("stage 6C — group, questionnaire, consent, broadcasts", () => {
   it("questionnaire: name → surname → phone (own contact = verified) → consent; answers survive Telegram renames", async () => {
     const maria = person(700010);
     const tg = fakeTelegram(respond);
-    await processClientUpdate(text(maria, "/start"), tg.api);
-    expect(tg.buttons()).toContain("pf:start"); // plain /start invites, does not force
+    // Nothing is asked up front: /start and the group link only greet (owner's rule, D-058).
+    await processClientUpdate(text(maria, "/start g"), tg.api);
+    expect(tg.texts()).toHaveLength(1);
+    expect(tg.buttons()).not.toContain("pf:start");
+    expect(await db().botConversation.count()).toBe(0);
+    // The questionnaire is optional: «👤 Мій профіль» → «📝 Заповнити анкету».
+    await processClientUpdate(press(maria, "profile"), tg.api);
+    expect(tg.lastText()).toContain("Ваш профіль");
+    expect(tg.buttons()).toContain("pf:start");
     await processClientUpdate(press(maria, "pf:start"), tg.api);
     expect(tg.lastText()).toContain("Як вас звати");
     expect(tg.buttons()).toContain("pf:first");
@@ -161,7 +168,7 @@ describe("stage 6C — group, questionnaire, consent, broadcasts", () => {
     // Someone else's contact is accepted but not marked verified; a foreign number is refused.
     const oleh = person(700011, { first_name: "Олег" });
     const tg2 = fakeTelegram(respond);
-    for (const u of [text(oleh, "/start g"), text(oleh, "Олег"), text(oleh, "Петренко")]) await processClientUpdate(u, tg2.api);
+    for (const u of [text(oleh, "/start g"), press(oleh, "pf:start"), text(oleh, "Олег"), text(oleh, "Петренко")]) await processClientUpdate(u, tg2.api);
     await processClientUpdate(contact(oleh, "+48501234567"), tg2.api);
     expect(tg2.lastText()).toContain("Не схоже на український номер");
     await processClientUpdate(contact(oleh, "0501234567", 999), tg2.api);

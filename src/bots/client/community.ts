@@ -11,7 +11,7 @@ import {
   type TelegramChat,
   type TelegramUser,
 } from "@/server/integrations/telegram/bot-api";
-import { anonymizeCustomer, saveProfile, setMarketingConsent } from "@/server/services/customers";
+import { anonymizeCustomer, cleanName, saveProfile, setMarketingConsent } from "@/server/services/customers";
 import { notifyStaff, Template } from "@/server/services/notifications";
 import { getSettings } from "@/server/services/settings";
 import { fill } from "./messages";
@@ -152,11 +152,6 @@ export async function clearDraft(tx: Tx, chatId: number) {
   await tx.botConversation.deleteMany({ where: { bot: BOT, chatId: BigInt(chatId) } });
 }
 
-/** Letters (any alphabet), apostrophes, hyphens and spaces; 1–60 characters. */
-export function cleanName(value: string | null | undefined): string | null {
-  const t = (value ?? "").trim().replace(/\s+/g, " ");
-  return t.length >= 1 && t.length <= 60 && /^\p{L}[\p{L}\p{M}'’ʼ\- ]*$/u.test(t) ? t : null;
-}
 
 const msg = (chatId: number, text: string, replyMarkup?: AnyReplyMarkup): Outgoing =>
   ({ kind: "message", chatId, text, ...(replyMarkup ? { replyMarkup } : {}) });
@@ -257,8 +252,8 @@ export async function saveSharedPhone(tx: Tx, chatId: number, customer: Customer
 
 // ───────────────────────────── Profile, consent, erasure ─────────────────────────────
 
+/** Profile on request only — never pushed (owner's rule: contacts are asked at checkout). */
 export async function showProfile(tx: Tx, chatId: number, customer: Customer): Promise<Outgoing[]> {
-  if (!customer.profileCompletedAt) return startQuestionnaire(tx, chatId, customer);
   const locale = customer.locale;
   const dash = "—";
   const text = fill(await botText(tx, "profileView", locale), {
@@ -269,7 +264,7 @@ export async function showProfile(tx: Tx, chatId: number, customer: Customer): P
   });
   return [msg(chatId, text, {
     inline_keyboard: [
-      [{ text: await botText(tx, "btnEditProfile", locale), callback_data: "pf:start" }],
+      [{ text: await botText(tx, customer.profileCompletedAt ? "btnEditProfile" : "btnFillProfile", locale), callback_data: "pf:start" }],
       [customer.marketingConsent
         ? { text: await botText(tx, "btnUnsubscribe", locale), callback_data: "pf:unsub" }
         : { text: await botText(tx, "btnSubscribe", locale), callback_data: "sub" }],

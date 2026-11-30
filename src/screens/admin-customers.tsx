@@ -122,7 +122,9 @@ type CustomerCard = {
   consentHistory: Array<{ consent: boolean; at: string; via: string | null }>;
 };
 
-const VIA: Record<string, string> = { questionnaire: "анкета", command: "команда", profile: "профіль", broadcast_button: "кнопка в розсилці" };
+const VIA: Record<string, string> = {
+  checkout: "оформлення замовлення", questionnaire: "анкета", command: "команда", profile: "профіль", broadcast_button: "кнопка в розсилці",
+};
 
 export function AdminCustomerScreen({ id }: { id: string }) {
   return (
