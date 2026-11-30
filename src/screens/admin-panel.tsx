@@ -13,7 +13,7 @@ import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, Notice, Row, 
 export type Me = {
   staff: { name: string; role: string; login: string | null; permissions: string[] };
   ownerBootstrap: boolean;
-  can: { bookings: boolean; catalog: boolean; finance: boolean; settings: boolean; staff: boolean };
+  can: { bookings: boolean; catalog: boolean; finance: boolean; settings: boolean; staff: boolean; customers: boolean; broadcasts: boolean };
 };
 
 export function roleLabel(role: string, permissions: string[] = []): string {
@@ -453,6 +453,7 @@ type Settings = {
   pickup: { enabled: boolean; address: string | null; instructions: string | null; weekdays: number[]; openTime: string | null; closeTime: string | null; slotMinutes: number | null };
   prepayment: { enabled: boolean; holdMinutes: number | null };
   notifications: { returnReminderHours: number[] };
+  community: { welcomeEnabled: boolean; welcomeDeleteMinutes: number };
   brand: { name: string };
 };
 
@@ -521,6 +522,8 @@ function SettingsForm({ initial: s, reload }: { initial: Settings; reload: () =>
     prepay: s.prepayment.enabled,
     holdMinutes: String(s.prepayment.holdMinutes ?? ""),
     reminders: s.notifications.returnReminderHours,
+    welcome: s.community.welcomeEnabled,
+    welcomeDelete: String(s.community.welcomeDeleteMinutes),
   });
   const set = <K extends keyof typeof v>(k: K, value: (typeof v)[K]) => setV((x) => ({ ...x, [k]: value }));
   const save = async (patch: Record<string, unknown>) => {
@@ -642,6 +645,21 @@ function SettingsForm({ initial: s, reload }: { initial: Settings; reload: () =>
             <Field label="Днів назад"><TextInput inputMode="numeric" value={v.npBack} onChange={(e) => set("npBack", e.target.value)} /></Field>
           </div>
           <Button variant="secondary" block onClick={() => save({ novaPoshta: { enabled: v.npEnabled, outboundTransitDays: num(v.npOut), returnTransitDays: num(v.npBack) } })}>Зберегти Нову Пошту</Button>
+        </Card>
+      </Section>
+      <Section title="Група в Telegram">
+        <Card className="space-y-3">
+          <p className="text-sm text-hint">
+            Додайте клієнтського бота в групу адміністратором — він побачить нових учасників, привітає їх і запросить у бот
+            (анкета і підписка на новини).
+          </p>
+          {toggle("Вітати нових учасників", v.welcome, (b) => set("welcome", b))}
+          <Field label="Видаляти привітання через, хвилин (0 — не видаляти)">
+            <TextInput inputMode="numeric" value={v.welcomeDelete} onChange={(e) => set("welcomeDelete", e.target.value)} />
+          </Field>
+          <Button variant="secondary" block onClick={() => save({ community: { welcomeEnabled: v.welcome, welcomeDeleteMinutes: Number(v.welcomeDelete || 0) } })}>
+            Зберегти
+          </Button>
         </Card>
       </Section>
       <Section title="Оплата">

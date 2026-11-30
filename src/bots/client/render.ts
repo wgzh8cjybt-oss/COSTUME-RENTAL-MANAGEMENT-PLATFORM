@@ -3,7 +3,7 @@ import { dbDateToLocal, formatDate, formatDateTime } from "@/lib/dates";
 import { formatUAH } from "@/lib/money";
 import { translate, type MessageKey } from "@/i18n/dictionaries";
 import type { Db } from "@/server/db/tx";
-import { escapeHtml, type ReplyMarkup } from "@/server/integrations/telegram/bot-api";
+import { escapeHtml, type InlineButton, type ReplyMarkup } from "@/server/integrations/telegram/bot-api";
 import { getSettings } from "@/server/services/settings";
 import { BOT_TEXTS, fill, NOTIFICATION_TEXTS, type BotTextKey, type ClientNotificationKey } from "./messages";
 
@@ -12,6 +12,21 @@ export function miniAppUrl(path = "/"): string | null {
   const base = process.env.APP_BASE_URL;
   if (!base || !base.startsWith("https://")) return null;
   return `${base.replace(/\/$/, "")}${path}`;
+}
+
+/** Main menu under the greeting and other answers. */
+export async function mainMenu(db: Db, locale: Locale): Promise<ReplyMarkup> {
+  const rows: InlineButton[][] = [];
+  const catalog = miniAppUrl("/");
+  if (catalog) rows.push([{ text: await botText(db, "btnCatalog", locale), web_app: { url: catalog } }]);
+  rows.push([
+    { text: await botText(db, "btnRentals", locale), callback_data: "rentals" },
+    { text: await botText(db, "btnSupport", locale), callback_data: "support" },
+  ]);
+  rows.push([{ text: await botText(db, "btnProfile", locale), callback_data: "profile" }]);
+  const terms = miniAppUrl("/terms");
+  if (terms) rows.push([{ text: await botText(db, "btnTerms", locale), web_app: { url: terms } }]);
+  return { inline_keyboard: rows };
 }
 
 async function override(db: Db, key: string, locale: Locale): Promise<string | null> {
@@ -27,11 +42,24 @@ export function isClientNotification(key: string): key is ClientNotificationKey 
   return key in NOTIFICATION_TEXTS;
 }
 
+/** Broadcast (stage 6C): the owner's text as plain text, catalog button, always an «unsubscribe» button. */
+async function renderBroadcast(db: Db, broadcastId: string | null, locale: Locale) {
+  if (!broadcastId) return null;
+  const b = await db.broadcast.findUnique({ where: { id: broadcastId } });
+  if (!b) return null;
+  const rows: InlineButton[][] = [];
+  const catalog = b.withCatalogButton ? miniAppUrl("/") : null;
+  if (catalog) rows.push([{ text: await botText(db, "btnCatalog", locale), web_app: { url: catalog } }]);
+  rows.push([{ text: await botText(db, "btnUnsubscribe", locale), callback_data: "unsub" }]);
+  return { text: escapeHtml(b.text), replyMarkup: { inline_keyboard: rows } };
+}
+
 /** Builds the Telegram message for a queued customer notification from the CURRENT booking data. */
 export async function renderClientNotification(
   db: Db,
-  n: { templateKey: string; payload: unknown; bookingId: string | null; locale: Locale },
+  n: { templateKey: string; payload: unknown; bookingId: string | null; locale: Locale; broadcastId?: string | null },
 ): Promise<{ text: string; replyMarkup?: ReplyMarkup } | null> {
+  if (n.templateKey === "broadcast") return renderBroadcast(db, n.broadcastId ?? null, n.locale);
   if (!isClientNotification(n.templateKey)) return null;
   const locale = n.locale;
   const template =

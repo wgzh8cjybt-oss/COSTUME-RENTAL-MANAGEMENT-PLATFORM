@@ -98,6 +98,16 @@ export const settingsSchema = z.object({
         .transform((hours) => [...new Set(hours)].sort((a, b) => b - a)),
     })
     .prefault({}),
+  /**
+   * Telegram group (stage 6C, D-058): greet new members with a button into the bot; the greeting is
+   * deleted after N minutes to keep the group clean (0 = keep). Defaults chosen by Claude, owner can change.
+   */
+  community: z
+    .object({
+      welcomeEnabled: z.boolean().default(true),
+      welcomeDeleteMinutes: z.int().min(0).max(1440).default(10),
+    })
+    .prefault({}),
   /** Unpaid hold policy (SPEC §7). Off by default; the term is never invented (D-007). */
   prepayment: z
     .object({

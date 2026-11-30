@@ -12,6 +12,10 @@ export const Permission = {
   FINANCE: "finance",
   SETTINGS_MANAGE: "settings.manage",
   STAFF_MANAGE: "staff.manage",
+  /** Customer base: list, contacts, consent, bookings (stage 6C) — owner by default. */
+  CUSTOMERS_VIEW: "customers.view",
+  /** Broadcasts to subscribed customers (stage 6C) — owner by default. */
+  BROADCAST: "broadcast.send",
 } as const;
 export type Permission = (typeof Permission)[keyof typeof Permission];
 

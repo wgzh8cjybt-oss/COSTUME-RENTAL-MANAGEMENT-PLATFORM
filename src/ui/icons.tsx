@@ -24,3 +24,7 @@ export const IconUsers = ({ className }: P) =>
   svg(<><circle cx="9" cy="8" r="3.2" /><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5" /><path d="M15.5 5.2a3 3 0 0 1 0 5.6M17.5 14.3c1.8.6 3 2.2 3.5 4.7" /></>, className);
 export const IconSettings = ({ className }: P) =>
   svg(<><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></>, className);
+export const IconContacts = ({ className }: P) =>
+  svg(<><rect x="4" y="3" width="15" height="18" rx="2" /><circle cx="11.5" cy="10" r="2.6" /><path d="M7.5 17c.6-2 2.1-3 4-3s3.4 1 4 3M19 7h2M19 12h2" /></>, className);
+export const IconMegaphone = ({ className }: P) =>
+  svg(<><path d="M4 10v4h3l7 4V6L7 10H4Z" /><path d="M17.5 9.5a3.5 3.5 0 0 1 0 5M7 14l1.5 5h2.5L9.8 14.6" /></>, className);

@@ -43,6 +43,20 @@ export async function renderAdminNotification(
           : undefined,
       };
     }
+    case "admin.group_status": {
+      // Client bot added to / promoted in / removed from a Telegram group (stage 6C).
+      const title = str(p.title) || "без назви";
+      const status = typeof p.status === "string" ? p.status : "";
+      if (status === "administrator") {
+        return { text: `👥 Клієнтський бот — адміністратор у групі «${title}» ✅
+Нові учасники отримають привітання з кнопкою в бот.` };
+      }
+      if (status === "member" || status === "restricted") {
+        return { text: `👥 Клієнтського бота додано в групу «${title}».
+Зробіть його <b>адміністратором</b>, щоб він бачив усіх нових учасників.` };
+      }
+      return { text: `👥 Клієнтського бота видалено з групи «${title}».` };
+    }
     default:
       return null;
   }

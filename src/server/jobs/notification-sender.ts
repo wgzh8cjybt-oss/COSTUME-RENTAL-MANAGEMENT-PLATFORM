@@ -11,6 +11,7 @@ import { TelegramApiError, type ReplyMarkup, type TelegramBotApi } from "@/serve
  *   blocked / never started → FAILED without retries.
  * - A SENDING row left by a crashed worker is reclaimed after 10 minutes (at-least-once;
  *   the dedupe key already guarantees one notification per event).
+ * - Transactional notifications go first; broadcast rows (stage 6C) only when none are waiting.
  */
 export const MAX_SEND_ATTEMPTS = 6;
 const BACKOFF_MINUTES = [1, 5, 15, 30, 60];
@@ -34,7 +35,7 @@ async function sendQueued(
       WHERE channel = ${channel}::"NotificationChannel"
         AND ((status = 'PENDING' AND ("nextAttemptAt" IS NULL OR "nextAttemptAt" <= ${now}))
           OR (status = 'SENDING' AND "lockedAt" < ${stale}))
-      ORDER BY "createdAt"
+      ORDER BY ("broadcastId" IS NOT NULL), "createdAt"
       LIMIT ${opts.limit ?? 25}
       FOR UPDATE SKIP LOCKED)
     RETURNING n.id::text AS id, n.attempts`;
@@ -86,8 +87,12 @@ export function sendClientNotifications(api: TelegramBotApi, opts: { now?: Date;
   return sendQueued("TELEGRAM_CLIENT_BOT", api, async (id) => {
     const n = await db.notification.findUniqueOrThrow({ where: { id }, include: { customer: true } });
     if (!n.customer?.telegramId) return { skip: "customer has no Telegram id" };
+    // Consent is checked again at delivery time: an «unsubscribe» after queueing still counts.
+    if (n.broadcastId && (!n.customer.marketingConsent || n.customer.anonymizedAt)) {
+      return { skip: "unsubscribed before delivery", cancel: true };
+    }
     const message = await renderClientNotification(db, {
-      templateKey: n.templateKey, payload: n.payload, bookingId: n.bookingId, locale: n.customer.locale,
+      templateKey: n.templateKey, payload: n.payload, bookingId: n.bookingId, locale: n.customer.locale, broadcastId: n.broadcastId,
     });
     if (!message) return { skip: `no client template for ${n.templateKey}` };
     return { chatId: n.customer.telegramId, ...message };

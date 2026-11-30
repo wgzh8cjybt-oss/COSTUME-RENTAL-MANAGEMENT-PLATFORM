@@ -67,10 +67,10 @@ describe("owner / staff panel (stage 6B)", () => {
   it("access: owner (from OWNER_TELEGRAM_ID) and logged-in staff; strangers and client-bot signatures are refused", async () => {
     await staffMember();
     const owner = await (await me.GET(req("/api/admin/me", OWNER_ID))).json();
-    expect(owner.can).toEqual({ bookings: true, catalog: true, finance: true, settings: true, staff: true });
+    expect(owner.can).toEqual({ bookings: true, catalog: true, finance: true, settings: true, staff: true, customers: true, broadcasts: true });
     expect(owner).toMatchObject({ ownerBootstrap: true, staff: { role: "OWNER" } });
     const staff = await (await me.GET(req("/api/admin/me", STAFF_ID))).json();
-    expect(staff.can).toEqual({ bookings: true, catalog: false, finance: false, settings: false, staff: false });
+    expect(staff.can).toEqual({ bookings: true, catalog: false, finance: false, settings: false, staff: false, customers: false, broadcasts: false });
     expect(staff).toMatchObject({ ownerBootstrap: false, staff: { role: "STAFF", name: "Ірина" } });
     expect(staff.staff.login).toMatch(/^[a-z0-9]+$/);
     expect((await me.GET(req("/api/admin/me", 999))).status).toBe(403);

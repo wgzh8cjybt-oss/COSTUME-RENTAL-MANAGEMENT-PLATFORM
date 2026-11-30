@@ -16,6 +16,8 @@ export const GET = route(async (request: Request) => {
       finance: hasPermission(actor, Permission.FINANCE),
       settings: hasPermission(actor, Permission.SETTINGS_MANAGE),
       staff: hasPermission(actor, Permission.STAFF_MANAGE),
+      customers: hasPermission(actor, Permission.CUSTOMERS_VIEW),
+      broadcasts: hasPermission(actor, Permission.BROADCAST),
     },
   });
 });

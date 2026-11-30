@@ -29,8 +29,20 @@ export type InlineButton =
   | { text: string; web_app: { url: string } };
 
 export type ReplyMarkup = { inline_keyboard: InlineButton[][] };
-/** Persistent keyboard under the input field (admin bot main menu). */
-export type ReplyKeyboard = { keyboard: Array<Array<{ text: string }>>; resize_keyboard: true; is_persistent?: boolean };
+/** Persistent keyboard under the input field (admin bot main menu, «share phone» button). */
+export type ReplyKeyboard = {
+  keyboard: Array<Array<{ text: string; request_contact?: boolean }>>;
+  resize_keyboard: true;
+  is_persistent?: boolean;
+  one_time_keyboard?: boolean;
+};
+export type RemoveKeyboard = { remove_keyboard: true };
+export type AnyReplyMarkup = ReplyMarkup | ReplyKeyboard | RemoveKeyboard;
+
+/** Update types each bot subscribes to. The client bot also follows group membership (stage 6C). */
+export const ADMIN_BOT_UPDATES = ["message", "callback_query"] as const;
+export const CLIENT_BOT_UPDATES = ["message", "callback_query", "chat_member", "my_chat_member"] as const;
+const botUsernames = new Map<string, string>();
 
 export class TelegramBotApi {
   constructor(
@@ -62,7 +74,7 @@ export class TelegramBotApi {
     return body.result;
   }
 
-  sendMessage(chatId: number | bigint | string, text: string, extra: { reply_markup?: ReplyMarkup | ReplyKeyboard; disable_notification?: boolean } = {}) {
+  sendMessage(chatId: number | bigint | string, text: string, extra: { reply_markup?: AnyReplyMarkup; disable_notification?: boolean } = {}) {
     return this.call<{ message_id: number }>("sendMessage", {
       chat_id: chatId.toString(), text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...extra,
     });
@@ -98,9 +110,18 @@ export class TelegramBotApi {
     return this.call<{ id: number; username: string; first_name: string }>("getMe");
   }
 
-  setWebhook(url: string, secretToken: string) {
+  /** Bot username for t.me deep links; asked once per process and token. */
+  async getUsername(): Promise<string> {
+    const cached = botUsernames.get(this.token);
+    if (cached) return cached;
+    const me = await this.getMe();
+    botUsernames.set(this.token, me.username);
+    return me.username;
+  }
+
+  setWebhook(url: string, secretToken: string, allowedUpdates: readonly string[] = ADMIN_BOT_UPDATES) {
     return this.call<boolean>("setWebhook", {
-      url, secret_token: secretToken, allowed_updates: ["message", "callback_query"], drop_pending_updates: false,
+      url, secret_token: secretToken, allowed_updates: allowedUpdates, drop_pending_updates: false,
     });
   }
 
@@ -108,8 +129,8 @@ export class TelegramBotApi {
     return this.call<boolean>("deleteWebhook", { drop_pending_updates: false });
   }
 
-  getUpdates(offset: number, timeoutSeconds: number) {
-    return this.call<TelegramUpdate[]>("getUpdates", { offset, timeout: timeoutSeconds, allowed_updates: ["message", "callback_query"] });
+  getUpdates(offset: number, timeoutSeconds: number, allowedUpdates: readonly string[] = ADMIN_BOT_UPDATES) {
+    return this.call<TelegramUpdate[]>("getUpdates", { offset, timeout: timeoutSeconds, allowed_updates: allowedUpdates });
   }
 
   setMyCommands(commands: Array<{ command: string; description: string }>, languageCode?: string) {
@@ -123,12 +144,23 @@ export class TelegramBotApi {
 
 /** Subset of Telegram Update we handle. */
 export type TelegramUser = { id: number; is_bot?: boolean; first_name?: string; last_name?: string; username?: string; language_code?: string };
+export type TelegramChat = { id: number; type: string; title?: string };
+export type ChatMember = { status: string; user: TelegramUser; is_member?: boolean };
+/** chat_member / my_chat_member: someone's (or the bot's own) status in a chat changed. */
+export type ChatMemberUpdated = { chat: TelegramChat; from: TelegramUser; date: number; old_chat_member: ChatMember; new_chat_member: ChatMember };
 export type TelegramUpdate = {
   update_id: number;
+  chat_member?: ChatMemberUpdated;
+  my_chat_member?: ChatMemberUpdated;
   message?: {
     message_id: number;
     from?: TelegramUser;
-    chat: { id: number; type: string };
+    chat: TelegramChat;
+    /** Service messages in groups (stage 6C). */
+    new_chat_members?: TelegramUser[];
+    left_chat_member?: TelegramUser;
+    /** «Share phone» button result; user_id is set when it is the sender's own contact. */
+    contact?: { phone_number: string; first_name?: string; last_name?: string; user_id?: number };
     text?: string;
     caption?: string;
     photo?: Array<{ file_id: string; width: number; height: number; file_size?: number }>;

@@ -1,0 +1,236 @@
+import { z } from "zod";
+import type { Customer, Prisma } from "@/generated/prisma/client";
+import type { Actor } from "@/server/auth/actor";
+import { authorize, hasPermission, Permission } from "@/server/auth/permissions";
+import { getPrisma } from "@/server/db/client";
+import type { Tx } from "@/server/db/tx";
+import { DomainError } from "@/server/errors";
+import { parseInput } from "@/server/validation";
+
+/**
+ * Customer base (stage 6C, D-058): questionnaire answers, marketing consent, erasure on request,
+ * and the owner's list / card in the panel. Consent changes are always written to the audit log
+ * (append-only) — that is the evidence of consent required for broadcasts.
+ */
+
+type Named = Pick<Customer, "profileFirstName" | "profileLastName" | "firstName" | "lastName">;
+
+/** What the person entered in the questionnaire, otherwise the Telegram profile name. */
+export function customerName(c: Named): string {
+  const profile = [c.profileFirstName, c.profileLastName].filter(Boolean).join(" ");
+  return profile || [c.firstName, c.lastName].filter(Boolean).join(" ");
+}
+
+/** A person can receive broadcasts: consent given, reachable in Telegram, data not erased. */
+export const subscribedWhere: Prisma.CustomerWhereInput = {
+  marketingConsent: true,
+  telegramId: { not: null },
+  botBlockedAt: null,
+  anonymizedAt: null,
+};
+
+export async function setMarketingConsent(
+  tx: Tx,
+  customerId: string,
+  consent: boolean,
+  via: "questionnaire" | "command" | "profile" | "broadcast_button",
+  now = new Date(),
+): Promise<void> {
+  const current = await tx.customer.findUniqueOrThrow({ where: { id: customerId }, select: { marketingConsent: true } });
+  if (current.marketingConsent === consent) return;
+  await tx.customer.update({ where: { id: customerId }, data: { marketingConsent: consent, marketingConsentAt: now } });
+  await tx.auditLog.create({
+    data: {
+      actorType: "CUSTOMER",
+      actorId: customerId,
+      action: consent ? "customer.marketing_consent" : "customer.marketing_opt_out",
+      entityType: "Customer",
+      entityId: customerId,
+      data: { via },
+    },
+  });
+}
+
+export async function saveProfile(
+  tx: Tx,
+  customerId: string,
+  input: { firstName: string; lastName: string; phone: string; phoneVerified: boolean },
+  now = new Date(),
+): Promise<Customer> {
+  return tx.customer.update({
+    where: { id: customerId },
+    data: {
+      profileFirstName: input.firstName,
+      profileLastName: input.lastName,
+      phone: input.phone,
+      phoneVerified: input.phoneVerified,
+      profileCompletedAt: now,
+    },
+  });
+}
+
+const OPEN_STATUSES_EXCLUDED = ["COMPLETED", "CANCELLED"] as const;
+
+/**
+ * Erases personal data at the person's request. Refused while a booking is open (we still need to
+ * reach the person). Bookings keep their own contact snapshot: accounting records are never deleted.
+ */
+export async function anonymizeCustomer(tx: Tx, customerId: string, now = new Date()): Promise<"done" | "open_bookings"> {
+  const open = await tx.booking.count({ where: { customerId, status: { notIn: [...OPEN_STATUSES_EXCLUDED] } } });
+  if (open > 0) return "open_bookings";
+  const customer = await tx.customer.findUniqueOrThrow({ where: { id: customerId } });
+  await tx.groupMember.deleteMany({ where: { customerId } });
+  if (customer.telegramId) await tx.botConversation.deleteMany({ where: { bot: "client", chatId: customer.telegramId } });
+  await tx.customer.update({
+    where: { id: customerId },
+    data: {
+      telegramId: null,
+      firstName: null,
+      lastName: null,
+      username: null,
+      phone: null,
+      phoneVerified: false,
+      profileFirstName: null,
+      profileLastName: null,
+      profileCompletedAt: null,
+      marketingConsent: false,
+      marketingConsentAt: now,
+      anonymizedAt: now,
+    },
+  });
+  await tx.auditLog.create({
+    data: { actorType: "CUSTOMER", actorId: customerId, action: "customer.anonymized", entityType: "Customer", entityId: customerId },
+  });
+  return "done";
+}
+
+// ───────────────────────────── Panel (owner) ─────────────────────────────
+
+const PAGE_SIZE = 50;
+const listInput = z.object({
+  q: z.string().trim().max(100).optional(),
+  filter: z.enum(["all", "subscribed", "group", "bookings"]).default("all"),
+  page: z.coerce.number().int().min(0).max(1000).default(0),
+});
+
+function searchWhere(q: string | undefined): Prisma.CustomerWhereInput {
+  if (!q || q.length < 2) return {};
+  const digits = q.replace(/\D/g, "");
+  const text = q.replace(/^@/, "");
+  const fields = ["profileFirstName", "profileLastName", "firstName", "lastName", "username"] as const;
+  return {
+    OR: [
+      ...fields.map((f) => ({ [f]: { contains: text, mode: "insensitive" as const } })),
+      ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : []),
+    ],
+  };
+}
+
+export async function listCustomers(actor: Actor, raw: unknown) {
+  await authorize(actor, Permission.CUSTOMERS_VIEW, "customers.list");
+  const input = parseInput(listInput, raw);
+  const db = getPrisma();
+  const filterWhere: Record<typeof input.filter, Prisma.CustomerWhereInput> = {
+    all: {},
+    subscribed: subscribedWhere,
+    group: { groupMemberships: { some: {} } },
+    bookings: { bookings: { some: {} } },
+  };
+  const where: Prisma.CustomerWhereInput = { AND: [{ anonymizedAt: null }, filterWhere[input.filter], searchWhere(input.q)] };
+  const [rows, total, counts] = await Promise.all([
+    db.customer.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      skip: input.page * PAGE_SIZE,
+      take: PAGE_SIZE,
+      select: {
+        id: true, firstName: true, lastName: true, profileFirstName: true, profileLastName: true, username: true,
+        phone: true, phoneVerified: true, marketingConsent: true, source: true, botBlockedAt: true,
+        profileCompletedAt: true, createdAt: true,
+        _count: { select: { bookings: true, groupMemberships: true } },
+      },
+    }),
+    db.customer.count({ where }),
+    Promise.all([
+      db.customer.count({ where: { anonymizedAt: null } }),
+      db.customer.count({ where: subscribedWhere }),
+      db.customer.count({ where: { anonymizedAt: null, groupMemberships: { some: {} } } }),
+      db.customer.count({ where: { anonymizedAt: null, bookings: { some: {} } } }),
+    ]),
+  ]);
+  return {
+    customers: rows.map((c) => ({
+      id: c.id,
+      name: customerName(c),
+      username: c.username,
+      phone: c.phone,
+      phoneVerified: c.phoneVerified,
+      subscribed: c.marketingConsent && !c.botBlockedAt,
+      botBlocked: Boolean(c.botBlockedAt),
+      source: c.source,
+      profileCompleted: Boolean(c.profileCompletedAt),
+      bookings: c._count.bookings,
+      inGroup: c._count.groupMemberships > 0,
+      createdAt: c.createdAt,
+    })),
+    total,
+    pageSize: PAGE_SIZE,
+    counts: { all: counts[0], subscribed: counts[1], group: counts[2], bookings: counts[3] },
+  };
+}
+
+export async function getCustomerCard(actor: Actor, id: string) {
+  await authorize(actor, Permission.CUSTOMERS_VIEW, "customers.view");
+  const customerId = parseInput(z.uuid(), id);
+  const db = getPrisma();
+  const c = await db.customer.findUnique({
+    where: { id: customerId },
+    include: {
+      groupMemberships: { include: { group: { select: { title: true } } }, orderBy: { updatedAt: "desc" } },
+      bookings: {
+        orderBy: { createdAt: "desc" },
+        take: 50,
+        select: {
+          id: true, number: true, status: true, paymentStatus: true, startDate: true, endDate: true, pickupAt: true,
+          returnAt: true, totalDue: true, contactName: true, contactPhone: true, deliveryMethod: true, createdAt: true,
+        },
+      },
+    },
+  });
+  if (!c || c.anonymizedAt) throw new DomainError("NOT_FOUND", "Customer not found");
+  const consentHistory = await db.auditLog.findMany({
+    where: { entityType: "Customer", entityId: c.id, action: { in: ["customer.marketing_consent", "customer.marketing_opt_out"] } },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+    select: { action: true, createdAt: true, data: true },
+  });
+  const finance = hasPermission(actor, Permission.FINANCE);
+  return {
+    customer: {
+      id: c.id,
+      name: customerName(c),
+      profileFirstName: c.profileFirstName,
+      profileLastName: c.profileLastName,
+      telegramName: [c.firstName, c.lastName].filter(Boolean).join(" ") || null,
+      username: c.username,
+      phone: c.phone,
+      phoneVerified: c.phoneVerified,
+      // A phone from bookings helps when the questionnaire was skipped.
+      bookingPhone: c.phone ? null : (c.bookings.find((b) => b.contactPhone)?.contactPhone ?? null),
+      marketingConsent: c.marketingConsent,
+      marketingConsentAt: c.marketingConsentAt,
+      botBlockedAt: c.botBlockedAt,
+      source: c.source,
+      profileCompletedAt: c.profileCompletedAt,
+      locale: c.locale,
+      createdAt: c.createdAt,
+    },
+    groups: c.groupMemberships.map((m) => ({ title: m.group.title, status: m.status, joinedAt: m.joinedAt, leftAt: m.leftAt })),
+    bookings: c.bookings.map((b) => ({ ...b, totalDue: finance ? b.totalDue : null })),
+    consentHistory: consentHistory.map((h) => ({
+      consent: h.action === "customer.marketing_consent",
+      at: h.createdAt,
+      via: (h.data as { via?: string } | null)?.via ?? null,
+    })),
+  };
+}

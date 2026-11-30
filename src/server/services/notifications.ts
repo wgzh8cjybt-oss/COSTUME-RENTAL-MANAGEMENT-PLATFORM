@@ -28,6 +28,10 @@ export const Template = {
   ADMIN_NEW_BOOKING: "admin.new_booking",
   ADMIN_UNIT_CONFLICT: "admin.unit_conflict",
   ADMIN_BOOKING_CANCELLED: "admin.booking_cancelled",
+  /** Client bot added to / promoted in / removed from a Telegram group (stage 6C). */
+  ADMIN_GROUP_STATUS: "admin.group_status",
+  /** Broadcast message; text and buttons come from the Broadcast row (stage 6C). */
+  BROADCAST: "broadcast",
 } as const;
 export type TemplateKey = (typeof Template)[keyof typeof Template];
 

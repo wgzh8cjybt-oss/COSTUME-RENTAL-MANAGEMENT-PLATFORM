@@ -2,7 +2,7 @@ import "dotenv/config";
 import { processAdminUpdate } from "@/bots/admin/handler";
 import { processClientUpdate } from "@/bots/client/handler";
 import { getStorage } from "@/server/integrations/storage";
-import { adminBotApi, clientBotApi } from "@/server/integrations/telegram/bot-api";
+import { ADMIN_BOT_UPDATES, adminBotApi, CLIENT_BOT_UPDATES, clientBotApi } from "@/server/integrations/telegram/bot-api";
 
 /**
  * Local development without a public server: removes the webhook and long-polls updates,
@@ -21,7 +21,7 @@ async function main() {
   let offset = 0;
   for (;;) {
     try {
-      const updates = await api.getUpdates(offset, 25);
+      const updates = await api.getUpdates(offset, 25, admin ? ADMIN_BOT_UPDATES : CLIENT_BOT_UPDATES);
       for (const u of updates) {
         offset = u.update_id + 1;
         if (admin) await processAdminUpdate(u, { api, storage });

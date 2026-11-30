@@ -43,7 +43,8 @@ afterEach(() => {
 
 describe("client bot texts", () => {
   it("every customer notification and bot text exists in uk and ru", () => {
-    const clientTemplates = Object.values(Template).filter((t) => !t.startsWith("admin."));
+    // Broadcast text is written by the owner (stage 6C), so it has no default template.
+    const clientTemplates = Object.values(Template).filter((t) => !t.startsWith("admin.") && t !== Template.BROADCAST);
     for (const t of clientTemplates) {
       expect(NOTIFICATION_TEXTS, t).toHaveProperty(t);
       const texts = NOTIFICATION_TEXTS[t as keyof typeof NOTIFICATION_TEXTS];
@@ -74,8 +75,9 @@ describe("client bot updates (stage 6A)", () => {
 
     process.env.APP_BASE_URL = "https://miniapp.example.test";
     await processClientUpdate(textUpdate("/start", {}, user({ language_code: "ru", id: 900100201 })), tg.api);
-    msg = tg.messages()[1]!.body;
-    expect(String(msg.text)).toContain("Здравствуйте! Это");
+    // /start = greeting + (no questionnaire yet) an invitation to fill it in (stage 6C).
+    msg = tg.messages().find((m) => String(m.body.text).includes("Здравствуйте! Это"))!.body;
+    expect(String(tg.messages().at(-1)!.body.text)).toContain("Оставьте, пожалуйста, свои контакты");
     expect(JSON.stringify(msg.reply_markup)).toContain("https://miniapp.example.test/");
   });
 

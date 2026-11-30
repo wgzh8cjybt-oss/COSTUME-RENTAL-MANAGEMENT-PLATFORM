@@ -12,7 +12,7 @@ import { formatDate, formatDateTime, formatMoney, pick } from "@/client/format";
 import { useFetch } from "@/client/use-fetch";
 import { confirmDialog, haptic } from "@/client/telegram";
 import type { MessageKey } from "@/i18n/dictionaries";
-import { IconBag, IconList, IconSettings, IconUsers } from "@/ui/icons";
+import { IconBag, IconContacts, IconList, IconSettings, IconUsers } from "@/ui/icons";
 import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, Notice, Row, Section, Skeleton, TextArea, TextInput, cx } from "@/ui/kit";
 import { Photo } from "@/ui/photo";
 import { BookingStatusBadge, DepositBadge, PaymentBadge } from "@/ui/status";
@@ -25,7 +25,7 @@ import { AccessDenied, BusinessSettings, LoginForm, type Me, OrderActions, type 
  * Order actions call the same services as the admin bot.
  */
 const MeContext = createContext<Me | null>(null);
-const useMe = () => useContext(MeContext)!;
+export const useMe = () => useContext(MeContext)!;
 const ReloadMeContext = createContext<() => void>(() => {});
 
 const uah = (kopecks: number | null | undefined) => (kopecks == null ? "" : String(kopecks / 100));
@@ -62,6 +62,7 @@ export function AdminShell({ title, back, children }: { title: string; back?: bo
   const tabs = [
     { href: "/admin", label: "Замовлення", icon: IconList, show: true },
     { href: "/admin/catalog", label: "Каталог", icon: IconBag, show: Boolean(me.data?.can.catalog) },
+    { href: "/admin/customers", label: "Клієнти", icon: IconContacts, show: Boolean(me.data?.can.customers) },
     { href: "/admin/team", label: "Команда", icon: IconUsers, show: Boolean(me.data?.can.staff) },
     { href: "/admin/settings", label: "Налаштування", icon: IconSettings, show: true },
   ].filter((t) => t.show);
@@ -82,10 +83,20 @@ export function AdminShell({ title, back, children }: { title: string; back?: bo
           <nav style={{ height: "var(--tabbar-h)" }} className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/95 backdrop-blur">
             <ul className="mx-auto grid max-w-xl pt-1.5" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
               {tabs.map(({ href, label, icon: Icon }) => {
-                const active = href === "/admin" ? pathname === "/admin" || pathname.startsWith("/admin/orders") : pathname.startsWith(href);
+                const active =
+                  href === "/admin" ? pathname === "/admin" || pathname.startsWith("/admin/orders")
+                    : href === "/admin/customers" ? pathname.startsWith(href) || pathname.startsWith("/admin/broadcasts")
+                      : pathname.startsWith(href);
                 return (
                   <li key={href}>
-                    <Link href={href} className={cx("flex flex-col items-center gap-0.5 py-1 text-[11px] font-medium", active ? "text-accent" : "text-hint")}>
+                    <Link
+                      href={href}
+                      className={cx(
+                        "flex flex-col items-center gap-0.5 py-1 font-medium",
+                        tabs.length > 4 ? "text-[10px] tracking-tight" : "text-[11px]",
+                        active ? "text-accent" : "text-hint",
+                      )}
+                    >
                       <Icon className="h-6 w-6" />
                       {label}
                     </Link>

@@ -3,6 +3,7 @@ import { enqueueReturnReminders, expireUnpaidHolds, markOverdueBookings } from "
 import { adminBotApi, clientBotApi } from "@/server/integrations/telegram/bot-api";
 import { sendAdminNotifications, sendClientNotifications } from "./notification-sender";
 import { claimJobs, completeJob, failJob, jobHandlers } from "./queue";
+import "./handlers"; // registers job handlers (stage 6C: delete group greetings)
 
 /**
  * Background work (one loop per process):

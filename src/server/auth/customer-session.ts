@@ -27,6 +27,7 @@ async function upsertCustomer(user: TelegramUser): Promise<Customer> {
       lastName: user.last_name ?? null,
       username: user.username ?? null,
       locale: localeFromTelegram(user.language_code),
+      source: "MINI_APP",
     },
     // Names may change in Telegram; the chosen locale is kept once stored.
     update: { firstName: user.first_name ?? null, lastName: user.last_name ?? null, username: user.username ?? null },

@@ -7,6 +7,13 @@ export const dynamic = "force-dynamic";
 export const GET = route(async (request: Request) => {
   const { customer } = await authenticateCustomer(request);
   return json({
-    customer: { id: customer.id, firstName: customer.firstName, lastName: customer.lastName, phone: customer.phone, locale: customer.locale },
+    customer: {
+      id: customer.id,
+      // Questionnaire answers (stage 6C) take precedence over the Telegram profile names.
+      firstName: customer.profileFirstName ?? customer.firstName,
+      lastName: customer.profileLastName ?? customer.lastName,
+      phone: customer.phone,
+      locale: customer.locale,
+    },
   });
 });
