@@ -92,6 +92,8 @@ export async function listProducts(raw: z.input<typeof productListQuery>) {
         category: p.category,
         priceFrom: prices.length ? Math.min(...prices) : p.dayPrice,
         deposit: p.deposit,
+        /** Price to buy one piece (D-066); null = rent only. */
+        salePrice: p.salePrice,
         sizes: p.variants.map((v) => v.sizeLabel),
         coverUrl: coverAsset ? mediaUrl(coverAsset.storageKey) : null,
       };
@@ -134,6 +136,8 @@ export async function getProductBySlug(slug: string) {
     deposit: p.deposit,
     /** «Завдаток» per piece, paid when ordering (D-063). */
     prepayment: p.prepayment,
+    /** Price to buy one piece (D-066); null = this costume is for rent only. */
+    salePrice: p.salePrice,
     minDays: p.minDays,
     maxDays: p.maxDays,
     videoUrl: p.videoUrl,
@@ -228,9 +232,9 @@ export async function getPickupSlots(date: string, now = new Date()) {
 }
 
 const bookingListSelect = {
-  id: true, number: true, status: true, paymentStatus: true, depositStatus: true, deliveryMethod: true,
+  id: true, number: true, kind: true, status: true, paymentStatus: true, depositStatus: true, deliveryMethod: true,
   startDate: true, endDate: true, pickupAt: true, returnAt: true, totalDue: true, rentAmount: true,
-  depositAmount: true, prepaymentAmount: true, createdAt: true,
+  depositAmount: true, prepaymentAmount: true, saleAmount: true, checkoutGroupId: true, createdAt: true,
   items: { where: { isActive: true }, select: { quantity: true, product: { select: { name: true, slug: true } }, variant: { select: { sizeLabel: true } } } },
 } satisfies Prisma.BookingSelect;
 

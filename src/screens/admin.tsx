@@ -116,9 +116,16 @@ export function AdminShell({ title, back, children }: { title: string; back?: bo
 // ───────────────────────────── Orders ─────────────────────────────
 
 type BookingRow = {
-  id: string; number: string; status: string; paymentStatus: string; contactName: string; deliveryMethod: string;
+  id: string; number: string; kind: "RENTAL" | "SALE"; status: string; paymentStatus: string; contactName: string; deliveryMethod: string;
   startDate: string; endDate: string; pickupAt: string | null; returnAt: string | null; totalDue: number;
 };
+
+/** A purchase (D-066): when it is handed over — the pickup time or the day the parcel arrives. */
+const handoverOf = (b: { pickupAt: string | null; startDate: string }) => (b.pickupAt ? formatDateTime(b.pickupAt) : formatDate(b.startDate));
+
+function KindTag({ kind }: { kind: "RENTAL" | "SALE" }) {
+  return kind === "SALE" ? <Badge tone="ok">🛍 Купівля</Badge> : null;
+}
 
 const GROUPS = [
   ["new", "Нові"], ["toShip", "До видачі"], ["active", "Активні"], ["returns", "Повернення"], ["overdue", "Прострочені"], ["inspection", "Перевірка"],
@@ -153,17 +160,17 @@ function OrdersBody() {
       )}
       {query.error && <ErrorState onRetry={query.reload} />}
       {query.loading && <Skeleton className="h-28" />}
-      {query.data?.bookings.length === 0 && <EmptyState title="Порожньо" text="Тут немає бронювань." />}
+      {query.data?.bookings.length === 0 && <EmptyState title="Порожньо" text="Тут немає замовлень." />}
       <ul className="space-y-3">
         {query.data?.bookings.map((b) => (
           <li key={b.id}>
             <Link href={`/admin/orders/${b.id}`} className="block rounded-3xl bg-section p-4 active:scale-[0.99]">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-bold">{b.number}</span>
+                <span className="flex items-center gap-2 font-bold">{b.number} <KindTag kind={b.kind} /></span>
                 <BookingStatusBadge status={b.status} />
               </div>
               <p className="mt-1 text-sm">{b.contactName} · {b.deliveryMethod === "PICKUP" ? "самовивіз" : "Нова Пошта"}</p>
-              <p className="text-sm text-hint">{periodOf(b)}</p>
+              <p className="text-sm text-hint">{b.kind === "SALE" ? `отримання ${handoverOf(b)}` : periodOf(b)}</p>
               <div className="mt-2 flex items-center justify-between">
                 <PaymentBadge status={b.paymentStatus} />
                 <span className="font-semibold tabular-nums">{formatMoney(b.totalDue)}</span>
@@ -184,15 +191,23 @@ const CARD_STATUS: Record<string, string> = {
 type BookingCard = BookingRow & {
   paymentIntents?: Array<{ amount: number; purpose: string; status: string; createdAt: string }>;
   depositStatus: string; contactPhone: string; billableDays: number; rentAmount: number; depositAmount: number; prepaymentAmount: number; comment: string | null;
+  saleAmount: number;
   customer: { username: string | null; botBlockedAt: string | null };
-  items: Array<{ quantity: number; depositAmount: number; product: { name: unknown; sku: string }; variant: { sizeLabel: string }; units: Array<{ unit: { inventoryNumber: string; state: string } }> }>;
+  items: Array<{
+    quantity: number; depositAmount: number; saleAmount: number; product: { name: unknown; sku: string }; variant: { sizeLabel: string };
+    units: Array<{ unit: { inventoryNumber: string; state: string } }>;
+  }>;
   delivery: { pickupAddress: string | null; city: string | null; warehouse: string | null; recipientName: string | null; recipientPhone: string | null; waybills: Array<{ direction: string; number: string }> } | null;
 };
-type OrderData = Omit<PanelBooking, "booking"> & { booking: BookingCard };
+type OrderData = Omit<PanelBooking, "booking"> & {
+  booking: BookingCard;
+  /** The other order from the same cart (rental + purchase, D-066). */
+  linked?: Array<{ id: string; number: string; kind: "RENTAL" | "SALE"; status: string }>;
+};
 
 export function AdminOrderScreen({ id }: { id: string }) {
   return (
-    <AdminShell title="Бронювання" back>
+    <AdminShell title="Замовлення" back>
       <OrderBody id={id} />
     </AdminShell>
   );
@@ -218,6 +233,7 @@ function OrderBody({ id }: { id: string }) {
 function OrderSummary({ data }: { data: OrderData }) {
   const { locale } = useApp();
   const { booking: b, balances } = data;
+  const sale = b.kind === "SALE";
   const out = b.delivery?.waybills.find((w) => w.direction === "OUTBOUND");
   const back = b.delivery?.waybills.find((w) => w.direction === "RETURN");
   return (
@@ -225,13 +241,24 @@ function OrderSummary({ data }: { data: OrderData }) {
       <Card className="space-y-2">
         <p className="text-lg font-bold">{b.number}</p>
         <div className="flex flex-wrap gap-2">
+          <KindTag kind={b.kind} />
           <BookingStatusBadge status={b.status} />
           <PaymentBadge status={b.paymentStatus} />
-          <DepositBadge status={b.depositStatus} />
+          {!sale && <DepositBadge status={b.depositStatus} />}
         </div>
         <Row label="Клієнт" value={`${b.contactName}${b.customer.username ? ` (@${b.customer.username})` : ""}`} />
         <Row label="Телефон" value={<a className="text-link" href={`tel:${b.contactPhone}`}>{b.contactPhone}</a>} />
-        <Row label="Період" value={`${periodOf(b)} · ${b.billableDays} ${dobyUk(b.billableDays)}`} />
+        {sale ? (
+          <Row label="Отримання" value={handoverOf(b)} />
+        ) : (
+          <Row label="Період" value={`${periodOf(b)} · ${b.billableDays} ${dobyUk(b.billableDays)}`} />
+        )}
+        {(data.linked ?? []).map((o) => (
+          <Notice key={o.id}>
+            🔗 Разом із {o.kind === "SALE" ? "купівлею" : "орендою"}{" "}
+            <Link href={`/admin/orders/${o.id}`} className="font-semibold text-link">{o.number}</Link> — видати разом.
+          </Notice>
+        ))}
         {b.customer.botBlockedAt && <Notice tone="warn">Клієнт заблокував бота — сповіщення не доходять.</Notice>}
       </Card>
       <Section title="Костюми">
@@ -240,7 +267,7 @@ function OrderSummary({ data }: { data: OrderData }) {
             <div key={k} className="py-1.5">
               <div className="flex items-baseline justify-between gap-3">
                 <span>{pick(i.product.name, locale)} · {i.variant.sizeLabel}{i.quantity > 1 ? ` × ${i.quantity}` : ""}</span>
-                <span className="text-right text-sm text-hint tabular-nums">застава {formatMoney(i.depositAmount)}</span>
+                <span className="text-right text-sm text-hint tabular-nums">{sale ? formatMoney(i.saleAmount) : `застава ${formatMoney(i.depositAmount)}`}</span>
               </div>
               {i.units.length > 0 && <p className="text-sm text-hint">{i.units.map((u) => u.unit.inventoryNumber).join(", ")}</p>}
             </div>
@@ -256,15 +283,15 @@ function OrderSummary({ data }: { data: OrderData }) {
               <Row label="Нова Пошта" value={[b.delivery?.city, b.delivery?.warehouse].filter(Boolean).join(", ")} />
               <Row label="Отримувач" value={[b.delivery?.recipientName, b.delivery?.recipientPhone].filter(Boolean).join(", ")} />
               <Row label="ТТН" value={out?.number ?? "—"} />
-              <Row label="ТТН повернення" value={back?.number ?? "—"} />
+              {!sale && <Row label="ТТН повернення" value={back?.number ?? "—"} />}
             </>
           )}
         </Card>
       </Section>
       <Section title="Розрахунок">
         <Card>
-          <Row label="Оренда" value={formatMoney(b.rentAmount)} />
-          <Row label="Застава" value={formatMoney(b.depositAmount)} />
+          {sale ? <Row label="Купівля" value={formatMoney(b.saleAmount)} /> : <Row label="Оренда" value={formatMoney(b.rentAmount)} />}
+          {!sale && <Row label="Застава" value={formatMoney(b.depositAmount)} />}
           {b.prepaymentAmount > 0 && (
             <Row
               label="Завдаток"
@@ -275,7 +302,7 @@ function OrderSummary({ data }: { data: OrderData }) {
           {balances && (
             <>
               <Row label="Сплачено" value={`${formatMoney(balances.netPaid)} з ${formatMoney(balances.charged)}`} />
-              <Row label="Застава на руках" value={formatMoney(balances.depositHeld)} />
+              {!sale && <Row label="Застава на руках" value={formatMoney(balances.depositHeld)} />}
             </>
           )}
           {(b.paymentIntents ?? []).filter((i) => i.status !== "removed").map((i, k) => (
@@ -337,7 +364,10 @@ function SettingsBody() {
 
 // ───────────────────────────── Catalog ─────────────────────────────
 
-type ProductRow = { id: string; sku: string; name: unknown; status: string; isInflatable: boolean; dayPrice: number; deposit: number; prepayment: number; sizes: string[]; units: number; unitsAvailable: number; coverUrl: string | null };
+type ProductRow = {
+  id: string; sku: string; name: unknown; status: string; isInflatable: boolean; dayPrice: number; deposit: number; prepayment: number; salePrice: number | null;
+  sizes: string[]; units: number; unitsAvailable: number; coverUrl: string | null;
+};
 
 const STATUS_LABEL: Record<string, string> = { DRAFT: "Чернетка", PUBLISHED: "Опубліковано", ARCHIVED: "Архів" };
 
@@ -377,6 +407,7 @@ function CatalogBody() {
                 <p className="text-sm text-hint">
                   {p.sku} · {formatMoney(p.dayPrice)} / доба · застава {formatMoney(p.deposit)}
                   {p.prepayment > 0 ? ` · завдаток ${formatMoney(p.prepayment)}` : ""}
+                  {p.salePrice !== null ? ` · продаж ${formatMoney(p.salePrice)}` : ""}
                 </p>
                 <p className="text-sm text-hint">Розміри: {p.sizes.join(", ") || "—"} · екземплярів {p.unitsAvailable}/{p.units}</p>
                 <Badge tone={p.status === "PUBLISHED" ? "ok" : "neutral"}>{STATUS_LABEL[p.status]}</Badge>
@@ -407,6 +438,8 @@ const productSchema = z
     extraDayPrice: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Сума, грн").optional(),
     deposit: z.string().regex(/^\d+([.,]\d{1,2})?$/, "Застава, грн"),
     prepayment: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Сума, грн").optional(),
+    /** Price to buy one piece (D-066); empty = rent only. */
+    salePrice: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Сума, грн").refine((v) => !v || Number(v.replace(",", ".")) > 0, "Більше 0 або порожньо").optional(),
     minDays: z.string().regex(/^\d*$/).optional(),
     maxDays: z.string().regex(/^\d*$/).optional(),
     purchaseCost: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/).optional(),
@@ -431,7 +464,7 @@ type ProductForm = z.infer<typeof productSchema>;
 type ProductFull = {
   id: string; sku: string; slug: string; status: string; kind: "COSTUME" | "ACCESSORY"; isInflatable: boolean; name: { uk?: string };
   description: { uk?: string } | null; careInstructions: { uk?: string } | null; color: string | null; categoryId: string | null;
-  dayPrice: number; extraDayPrice: number | null; deposit: number; prepayment: number; minDays: number | null; maxDays: number | null; purchaseCost: number | null; isRecommended: boolean;
+  dayPrice: number; extraDayPrice: number | null; deposit: number; prepayment: number; salePrice: number | null; minDays: number | null; maxDays: number | null; purchaseCost: number | null; isRecommended: boolean;
   quantityPrices: Array<{ quantity: number; dayPrice: number }>;
   variants: Array<{ id: string; sizeLabel: string; heightMinCm: number | null; heightMaxCm: number | null; isActive: boolean }>;
   kitComponents: Array<{ name: { uk?: string }; isRequired: boolean; quantity: number }>;
@@ -457,6 +490,7 @@ function toPayload(v: ProductForm) {
     extraDayPrice: toKopecks(v.extraDayPrice),
     deposit: toKopecks(v.deposit)!,
     prepayment: toKopecks(v.prepayment) ?? 0,
+    salePrice: toKopecks(v.salePrice) ?? null,
     quantityPrices: filledRows(v.quantityRows).map((r) => ({ quantity: Number(r.quantity), dayPrice: toKopecks(r.price)! })),
     minDays: v.minDays ? Number(v.minDays) : undefined,
     maxDays: v.maxDays ? Number(v.maxDays) : undefined,
@@ -482,6 +516,7 @@ function ProductFields({ form, categories, creating }: { form: ReturnType<typeof
         <Field label="Ціна за добу, грн" error={e.dayPrice?.message}><TextInput inputMode="decimal" {...form.register("dayPrice")} /></Field>
         <Field label="Застава за 1 шт., грн" error={e.deposit?.message}><TextInput inputMode="decimal" {...form.register("deposit")} /></Field>
         <Field label="Завдаток за 1 шт., грн" error={e.prepayment?.message}><TextInput inputMode="decimal" placeholder="0" {...form.register("prepayment")} /></Field>
+        <Field label="Ціна продажу за 1 шт., грн" error={e.salePrice?.message}><TextInput inputMode="decimal" placeholder="тільки оренда" {...form.register("salePrice")} /></Field>
         <Field label="Наступні доби, грн" error={e.extraDayPrice?.message}><TextInput inputMode="decimal" placeholder="як перша" {...form.register("extraDayPrice")} /></Field>
         <Field label="Закупівля, грн"><TextInput inputMode="decimal" {...form.register("purchaseCost")} /></Field>
         <Field label="Мін. діб"><TextInput inputMode="numeric" {...form.register("minDays")} /></Field>
@@ -489,7 +524,8 @@ function ProductFields({ form, categories, creating }: { form: ReturnType<typeof
       </div>
       <p className="px-1 text-xs text-hint">
         Застава повертається клієнту, коли костюм повернули без пошкоджень. Завдаток — передоплата при замовленні, не залежить
-        від ціни й застави; зараховується в оплату замовлення. Суми — до копійок: «1436,50».
+        від ціни й застави; зараховується в оплату замовлення. Ціна продажу — якщо заповнена, клієнт бачить вибір «Орендувати /
+        Купити»; порожньо — костюм тільки в оренду. Суми — до копійок: «1436,50».
       </p>
       <div className="space-y-2 pt-1">
         <p className="px-1 font-semibold">Чим більше — тим вигідніше</p>
@@ -625,6 +661,7 @@ function ProductEditor({ product: p, categories, reload }: { product: ProductFul
       nameUk: p.name.uk ?? "", sku: p.sku, categoryId: p.categoryId ?? "", isInflatable: p.isInflatable, kind: p.kind,
       descriptionUk: p.description?.uk ?? "", careUk: p.careInstructions?.uk ?? "", color: p.color ?? "",
       dayPrice: uah(p.dayPrice), extraDayPrice: uah(p.extraDayPrice), deposit: uah(p.deposit), prepayment: p.prepayment ? uah(p.prepayment) : "",
+      salePrice: p.salePrice ? uah(p.salePrice) : "",
       minDays: p.minDays ? String(p.minDays) : "", maxDays: p.maxDays ? String(p.maxDays) : "",
       purchaseCost: uah(p.purchaseCost), isRecommended: p.isRecommended,
       quantityRows: p.quantityPrices.map((r) => ({ quantity: String(r.quantity), price: uah(r.dayPrice) })),
@@ -735,6 +772,7 @@ function KitSection({ product: p, run }: { product: ProductFull; run: Run }) {
 
 const UNIT_STATE: Record<string, string> = {
   AVAILABLE: "на складі", RESERVED: "відкладено", RENTED: "в оренді", AWAITING_INSPECTION: "огляд", CLEANING: "чистка", REPAIR: "ремонт", DAMAGED: "пошкоджено", RETIRED: "списано",
+  SOLD: "продано",
 };
 
 function UnitsSection({ product: p, run }: { product: ProductFull; run: Run }) {

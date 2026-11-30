@@ -36,6 +36,14 @@ export function computeOccupancy(period: RentalPeriod, rules: BookingRules, prod
   };
 }
 
+/**
+ * A purchase (D-066) takes the unit from the moment of ordering, for good: the open-ended period
+ * collides with any later rental, so a unit with rentals ahead can never be sold (bookings stay safe).
+ */
+export function saleOccupancy(now: Date): Occupancy {
+  return { startsAt: now, endsAt: null };
+}
+
 /** Moment after which the rental counts as overdue. */
 export function returnDeadline(period: RentalPeriod): Date {
   return period.method === "PICKUP" ? period.returnAt : startOfKyivDay(addDays(period.endDate, 1));
@@ -66,7 +74,7 @@ const MAINTENANCE_STATES: readonly UnitState[] = ["CLEANING", "REPAIR", "DAMAGED
 
 /**
  * Why a unit cannot take an occupancy starting at `occStart` (null = eligible).
- * - RETIRED: never.
+ * - RETIRED / SOLD: never.
  * - CLEANING / REPAIR / DAMAGED: blocked until `readyAt`; without a date — fully (stage 2, answer 3).
  * - Inflatable: technical status of blower and battery must be OK (SPEC §5, D-025).
  * AWAITING_INSPECTION / RENTED / RESERVED units stay bookable for non-overlapping periods:
@@ -78,6 +86,7 @@ export function unitBlockReason(
   isInflatable: boolean,
 ): string | null {
   if (unit.state === "RETIRED") return "RETIRED";
+  if (unit.state === "SOLD") return "SOLD";
   if (MAINTENANCE_STATES.includes(unit.state)) {
     if (unit.readyAt === null) return "MAINTENANCE_NO_DATE";
     if (unit.readyAt > occStart) return "MAINTENANCE_UNTIL";
@@ -106,7 +115,7 @@ export async function findCandidateUnitIds(
     SELECT u.id::text AS id
     FROM "CostumeUnit" u
     WHERE u."variantId" = ${input.variantId}::uuid
-      AND u.state <> 'RETIRED'
+      AND u.state NOT IN ('RETIRED', 'SOLD')
       AND NOT (u.state IN ('CLEANING', 'REPAIR', 'DAMAGED')
                AND (u."readyAt" IS NULL OR u."readyAt" > ${input.occ.startsAt}::timestamptz))
       AND (${input.isInflatable}::boolean = false OR u."techStatus" = 'OK')
@@ -246,7 +255,7 @@ export async function dailyFreeUnits(
     FROM days
     LEFT JOIN "CostumeUnit" u
       ON u."variantId" = ${input.variantId}::uuid
-     AND u.state <> 'RETIRED'
+     AND u.state NOT IN ('RETIRED', 'SOLD')
      AND NOT (u.state IN ('CLEANING', 'REPAIR', 'DAMAGED') AND (u."readyAt" IS NULL OR u."readyAt" > days.s))
      AND (${input.isInflatable}::boolean = false OR u."techStatus" = 'OK')
      AND NOT EXISTS (

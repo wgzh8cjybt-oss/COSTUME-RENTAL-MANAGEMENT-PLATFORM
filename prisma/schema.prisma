@@ -62,6 +62,8 @@ enum UnitState {
   REPAIR
   DAMAGED
   RETIRED
+  /// Sold to a customer (D-066): the unit left the rental stock for good.
+  SOLD
 }
 
 enum TechStatus {
@@ -86,6 +88,12 @@ enum MaintenanceStatus {
   OPEN
   DONE
   CANCELLED
+}
+
+/// Order type (D-066): a rental (dates, deposit, return) or a purchase (the unit is sold, no return).
+enum BookingKind {
+  RENTAL
+  SALE
 }
 
 enum BookingStatus {
@@ -161,6 +169,8 @@ enum LedgerEntryType {
   DELIVERY_CHARGE
   PENALTY_CHARGE
   CHARGE_ADJUSTMENT
+  /// Price of sold units (D-066): revenue of a purchase order.
+  SALE_CHARGE
   PAYMENT
   CUSTOMER_REFUND
   DEPOSIT_RECEIVED
@@ -393,12 +403,14 @@ model Product {
   extraDayPrice     Int?
   /// «Чим більше — тим вигідніше» (D-060): [{ quantity ≥ 2, dayPrice }] — total price per day (kopecks) for
   /// N of THIS costume in one booking; 1 piece = dayPrice. Different costumes are not summed. Owner-edited.
-  quantityPrices    Json              @default("[]")
+  quantityPrices    Json                    @default("[]")
   /// Kopecks per physical unit.
   deposit           Int
   /// «Завдаток» (prepayment) per piece, kopecks: paid when ordering, counted towards the order (D-063).
   /// Independent of dayPrice and deposit; 0 = no prepayment.
-  prepayment        Int               @default(0)
+  prepayment        Int                     @default(0)
+  /// Price to buy one piece, kopecks (D-066). Null = not for sale (only rent).
+  salePrice         Int?
   minDays           Int?
   maxDays           Int?
   /// Per-product buffer overrides (hours). Null = global setting.
@@ -636,61 +648,68 @@ model DamageReport {
 // ───────────────────────────── Bookings ─────────────────────────────
 
 model Booking {
-  id              String                 @id @default(uuid(7)) @db.Uuid
-  /// R-YYYY-NNNNNN
-  number          String                 @unique
-  customerId      String                 @db.Uuid
-  customer        Customer               @relation(fields: [customerId], references: [id])
-  status          BookingStatus
-  paymentStatus   PaymentStatus          @default(UNPAID)
-  depositStatus   DepositStatus          @default(NOT_PAID)
-  source          BookingSource
-  deliveryMethod  DeliveryMethod
-  /// Rental dates as the customer sees them (Europe/Kyiv calendar dates).
-  startDate       DateTime               @db.Date
-  endDate         DateTime               @db.Date
+  id               String                 @id @default(uuid(7)) @db.Uuid
+  /// R-YYYY-NNNNNN (rental) / S-YYYY-NNNNNN (purchase): one counter for both.
+  number           String                 @unique
+  /// RENTAL or SALE (D-066). A purchase has no return: returnAt / returnDeadline are null, no deposit.
+  kind             BookingKind            @default(RENTAL)
+  /// Rental and purchase created together from one cart share this id (D-066).
+  checkoutGroupId  String?                @db.Uuid
+  customerId       String                 @db.Uuid
+  customer         Customer               @relation(fields: [customerId], references: [id])
+  status           BookingStatus
+  paymentStatus    PaymentStatus          @default(UNPAID)
+  depositStatus    DepositStatus          @default(NOT_PAID)
+  source           BookingSource
+  deliveryMethod   DeliveryMethod
+  /// Rental dates as the customer sees them (Europe/Kyiv calendar dates). Purchase: the hand-over date (both).
+  startDate        DateTime               @db.Date
+  endDate          DateTime               @db.Date
   /// Exact handover / return times (pickup). Null for Nova Poshta.
-  pickupAt        DateTime?              @db.Timestamptz(3)
-  returnAt        DateTime?              @db.Timestamptz(3)
-  /// Deadline after which the rental is overdue.
-  returnDeadline  DateTime               @db.Timestamptz(3)
-  billableDays    Int
+  pickupAt         DateTime?              @db.Timestamptz(3)
+  returnAt         DateTime?              @db.Timestamptz(3)
+  /// Deadline after which the rental is overdue. Null for a purchase (nothing comes back).
+  returnDeadline   DateTime?              @db.Timestamptz(3)
+  billableDays     Int
   /// Unpaid hold expiry (prepayment policy). Null = no automatic release.
-  holdExpiresAt   DateTime?              @db.Timestamptz(3)
-  contactName     String
-  contactPhone    String
-  comment         String?
-  locale          Locale                 @default(uk)
+  holdExpiresAt    DateTime?              @db.Timestamptz(3)
+  contactName      String
+  contactPhone     String
+  comment          String?
+  locale           Locale                 @default(uk)
   // Pricing snapshot (kopecks). Deposit is a liability, never revenue.
-  rentAmount      Int
-  discountAmount  Int
-  feesAmount      Int
+  rentAmount       Int
+  discountAmount   Int
+  feesAmount       Int
   /// Null = not known yet (carrier tariff).
-  deliveryAmount  Int?
-  depositAmount   Int
+  deliveryAmount   Int?
+  depositAmount    Int
   /// «Завдаток» of the order, kopecks: Σ costume prepayment × pieces at booking time (D-063).
-  prepaymentAmount Int @default(0)
-  totalDue        Int
-  pricingSnapshot Json
-  idempotencyKey  String?
-  cancelledAt     DateTime?              @db.Timestamptz(3)
-  cancelReason    String?
-  handedOverAt    DateTime?              @db.Timestamptz(3)
-  returnedAt      DateTime?              @db.Timestamptz(3)
-  completedAt     DateTime?              @db.Timestamptz(3)
-  createdAt       DateTime               @default(now()) @db.Timestamptz(3)
-  updatedAt       DateTime               @updatedAt @db.Timestamptz(3)
-  items           BookingItem[]
-  statusHistory   BookingStatusHistory[]
-  ledgerEntries   LedgerEntry[]
-  delivery        Delivery?
-  inspections     ReturnInspection[]
-  notifications   Notification[]
+  prepaymentAmount Int                    @default(0)
+  /// Purchase: price of the sold units, kopecks (D-066). 0 for a rental.
+  saleAmount       Int                    @default(0)
+  totalDue         Int
+  pricingSnapshot  Json
+  idempotencyKey   String?
+  cancelledAt      DateTime?              @db.Timestamptz(3)
+  cancelReason     String?
+  handedOverAt     DateTime?              @db.Timestamptz(3)
+  returnedAt       DateTime?              @db.Timestamptz(3)
+  completedAt      DateTime?              @db.Timestamptz(3)
+  createdAt        DateTime               @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime               @updatedAt @db.Timestamptz(3)
+  items            BookingItem[]
+  statusHistory    BookingStatusHistory[]
+  ledgerEntries    LedgerEntry[]
+  delivery         Delivery?
+  inspections      ReturnInspection[]
+  notifications    Notification[]
+  paymentIntents   PaymentIntent[]
 
   @@unique([customerId, idempotencyKey])
   @@index([status])
   @@index([holdExpiresAt])
-  paymentIntents   PaymentIntent[]
+  @@index([checkoutGroupId])
 }
 
 model BookingItem {
@@ -705,6 +724,8 @@ model BookingItem {
   /// Sum of unit rents for this line (kopecks).
   rentAmount    Int
   depositAmount Int
+  /// Purchase line: sum of the units' sale prices (kopecks, D-066); 0 for a rental line.
+  saleAmount    Int               @default(0)
   sortOrder     Int               @default(0)
   isActive      Boolean           @default(true)
   createdAt     DateTime          @default(now()) @db.Timestamptz(3)
@@ -723,6 +744,8 @@ model BookingItemUnit {
   extraDayPrice Int?
   rentAmount    Int
   depositAmount Int
+  /// Purchase: the price of this unit at order time (kopecks, D-066); 0 for a rental.
+  salePrice     Int              @default(0)
   isActive      Boolean          @default(true)
   createdAt     DateTime         @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime         @updatedAt @db.Timestamptz(3)

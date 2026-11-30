@@ -28,7 +28,7 @@ export async function listProductsForAdmin(actor: Actor) {
     const asset = cover?.approvalStatus === "APPROVED" && cover.processedAsset ? cover.processedAsset : cover?.originalAsset;
     return {
       id: p.id, sku: p.sku, name: p.name, status: p.status, kind: p.kind, isInflatable: p.isInflatable,
-      dayPrice: p.dayPrice, deposit: p.deposit, prepayment: p.prepayment, sizes: p.variants.map((v) => v.sizeLabel),
+      dayPrice: p.dayPrice, deposit: p.deposit, prepayment: p.prepayment, salePrice: p.salePrice, sizes: p.variants.map((v) => v.sizeLabel),
       units: p.units.length, unitsAvailable: p.units.filter((u) => u.state === "AVAILABLE").length,
       coverUrl: asset ? mediaUrl(asset.storageKey) : null,
     };

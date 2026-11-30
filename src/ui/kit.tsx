@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { forwardRef } from "react";
+import { forwardRef, useEffect } from "react";
 import { useApp, useTelegramBack } from "@/client/app-context";
 import { useCart } from "@/client/cart";
 import { haptic } from "@/client/telegram";
-import { IconAlert, IconBag, IconGrid, IconInfo, IconList, IconMask, IconMoon, IconSun } from "./icons";
+import { IconAlert, IconBag, IconGrid, IconInfo, IconList, IconMask, IconMoon, IconSun, IconX } from "./icons";
 
 export function cx(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
@@ -224,6 +224,39 @@ export function TabBar() {
         })}
       </ul>
     </nav>
+  );
+}
+
+/** Panel sliding up from the bottom (checkout details, D-066). Closes on the backdrop, ✕ or Escape. */
+export function Sheet({ open, title, onClose, children, footer }: {
+  open: boolean; title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = overflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open, onClose]);
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-label={title}>
+      <button type="button" className="absolute inset-0 bg-black/45" aria-label="✕" onClick={onClose} />
+      <div className="sheet-up relative z-10 flex max-h-[92dvh] w-full max-w-xl flex-col rounded-t-[28px] bg-surface shadow-2xl">
+        <div className="flex items-center justify-between gap-3 px-4 pb-2 pt-4">
+          <h2 className="text-lg font-bold">{title}</h2>
+          <button type="button" onClick={onClose} className="rounded-full p-2 text-hint" aria-label="✕">
+            <IconX />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">{children}</div>
+        {footer && <div className="pb-safe border-t border-line bg-bg/95 px-4 pt-3">{footer}</div>}
+      </div>
+    </div>
   );
 }
 

@@ -21,12 +21,14 @@ import { getSettings } from "./settings";
 const PANEL_TRANSITIONS: BookingStatus[] = [
   "AWAITING_PAYMENT", "RESERVED", "PREPARING", "READY_TO_SHIP", "SHIPPED_TO_CUSTOMER", "DELIVERED_TO_CUSTOMER",
   "RENTAL_ACTIVE", "RETURN_EXPECTED", "RETURN_SHIPPED", "RETURNED",
+  // Purchases only (D-066): «Видано покупцю» / «Доставлено» completes the sale; rentals complete after inspection.
+  "COMPLETED",
 ];
 
 export async function getPanelBooking(actor: Actor, bookingId: string) {
   const data = await getAdminBooking(actor, parseInput(z.uuid(), bookingId));
   if (!data) throw new DomainError("NOT_FOUND", "Booking not found");
-  const { booking: b, balances, canSeeFinance } = data;
+  const { booking: b, balances, canSeeFinance, linked } = data;
   const settings = await getSettings();
   const inspected = new Set(b.inspections.map((i) => i.unitId));
   const notifications = await getPrisma().notification.findMany({
@@ -36,12 +38,17 @@ export async function getPanelBooking(actor: Actor, bookingId: string) {
   });
   const status = b.status;
   const open = status !== "CANCELLED" && status !== "COMPLETED";
+  const sale = b.kind === "SALE";
   return {
     booking: b,
+    /** The other order from the same cart: hand them over together (D-066). */
+    linked,
     balances: canSeeFinance ? balances : null,
     actions: {
-      transitions: PANEL_TRANSITIONS.filter((s) => s !== status && canTransition(status, s, b.deliveryMethod)),
-      canCancel: canTransition(status, "CANCELLED", b.deliveryMethod),
+      transitions: PANEL_TRANSITIONS.filter(
+        (s) => s !== status && (sale || s !== "COMPLETED") && canTransition(status, s, b.deliveryMethod, b.kind),
+      ),
+      canCancel: canTransition(status, "CANCELLED", b.deliveryMethod, b.kind),
       money: hasPermission(actor, Permission.PAYMENTS_RECORD) && status !== "CANCELLED",
       finance: hasPermission(actor, Permission.FINANCE),
       /** Change the rent / deposit of this order by hand (D-061). */
@@ -65,8 +72,9 @@ export async function getPanelBooking(actor: Actor, bookingId: string) {
     reminders: {
       hours: settings.notifications.returnReminderHours,
       deadline: b.returnDeadline,
-      active: ["SHIPPED_TO_CUSTOMER", "DELIVERED_TO_CUSTOMER", "RENTAL_ACTIVE", "RETURN_EXPECTED"].includes(status) ||
-        PRE_HANDOVER.includes(status) || status === "PREPARING" || status === "READY_TO_SHIP",
+      // A purchase never comes back: no return reminders (D-066).
+      active: !sale && (["SHIPPED_TO_CUSTOMER", "DELIVERED_TO_CUSTOMER", "RENTAL_ACTIVE", "RETURN_EXPECTED"].includes(status) ||
+        PRE_HANDOVER.includes(status) || status === "PREPARING" || status === "READY_TO_SHIP"),
     },
     notifications,
   };
@@ -90,6 +98,8 @@ export const panelAction = z.discriminatedUnion("type", [
     rentAmount: z.int().min(0).optional(),
     depositAmount: z.int().min(0).optional(),
     prepaymentAmount: z.int().min(0).optional(),
+    /** Purchase only (D-066). */
+    saleAmount: z.int().min(0).optional(),
     reason: z.string().trim().min(3).max(500),
   }),
   z.object({
@@ -141,7 +151,8 @@ export async function performPanelAction(actor: Actor, bookingId: string, raw: P
       return {};
     case "prices": {
       const res = await changeBookingPrices(actor, {
-        bookingId: id, rentAmount: a.rentAmount, depositAmount: a.depositAmount, prepaymentAmount: a.prepaymentAmount, reason: a.reason,
+        bookingId: id, rentAmount: a.rentAmount, depositAmount: a.depositAmount, prepaymentAmount: a.prepaymentAmount,
+        saleAmount: a.saleAmount, reason: a.reason,
       });
       return res.changed ? {} : { note: "unchanged" };
     }

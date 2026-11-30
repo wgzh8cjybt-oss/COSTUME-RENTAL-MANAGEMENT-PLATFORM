@@ -5,7 +5,7 @@ import { translate, type MessageKey } from "@/i18n/dictionaries";
 import type { Db } from "@/server/db/tx";
 import { escapeHtml, type InlineButton, type ReplyMarkup } from "@/server/integrations/telegram/bot-api";
 import { getSettings } from "@/server/services/settings";
-import { BOT_TEXTS, fill, NOTIFICATION_TEXTS, type BotTextKey, type ClientNotificationKey } from "./messages";
+import { BOT_TEXTS, fill, NOTIFICATION_TEXTS, SALE_TEXT_OF, type BotTextKey, type ClientNotificationKey } from "./messages";
 
 /** Mini App URL for web_app buttons; Telegram requires HTTPS, otherwise buttons are omitted. */
 export function miniAppUrl(path = "/"): string | null {
@@ -62,10 +62,18 @@ export async function renderClientNotification(
   if (n.templateKey === "broadcast") return renderBroadcast(db, n.broadcastId ?? null, n.locale);
   if (!isClientNotification(n.templateKey)) return null;
   const locale = n.locale;
+  const booking = n.bookingId
+    ? await db.booking.findUnique({
+        where: { id: n.bookingId },
+        include: { delivery: { include: { waybills: { where: { isActive: true } } } } },
+      })
+    : null;
+  // A purchase gets the purchase wording of the same event (D-066).
+  const key: ClientNotificationKey = (booking?.kind === "SALE" ? SALE_TEXT_OF[n.templateKey] : undefined) ?? n.templateKey;
   const template =
-    (await override(db, `notification.${n.templateKey}`, locale)) ??
-    NOTIFICATION_TEXTS[n.templateKey][locale] ??
-    NOTIFICATION_TEXTS[n.templateKey].uk;
+    (await override(db, `notification.${key}`, locale)) ??
+    NOTIFICATION_TEXTS[key][locale] ??
+    NOTIFICATION_TEXTS[key].uk;
   const settings = await getSettings(db);
   const payload = (n.payload ?? {}) as Record<string, unknown>;
   const vars: Record<string, string | undefined> = {
@@ -76,12 +84,6 @@ export async function renderClientNotification(
     text: typeof payload.text === "string" ? escapeHtml(payload.text) : undefined,
   };
 
-  const booking = n.bookingId
-    ? await db.booking.findUnique({
-        where: { id: n.bookingId },
-        include: { delivery: { include: { waybills: { where: { isActive: true } } } } },
-      })
-    : null;
   if (booking) {
     const pickup = booking.deliveryMethod === "PICKUP";
     vars.number = escapeHtml(booking.number);
@@ -105,6 +107,9 @@ export async function renderClientNotification(
       vars.holdLine = fill(await botText(db, "holdLine", locale), vars);
     }
     vars.returnHow = fill(await botText(db, pickup ? "returnPickup" : "returnNovaPoshta", locale), vars);
+    // Purchase: when it is handed over (pickup time) or when the parcel arrives (D-066).
+    vars.handover = pickup && booking.pickupAt ? formatDateTime(booking.pickupAt) : formatDate(dbDateToLocal(booking.startDate));
+    vars.sale = formatUAH(booking.saleAmount);
   }
 
   const details = booking ? miniAppUrl(`/rentals/${booking.id}`) : null;

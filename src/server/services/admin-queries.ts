@@ -18,7 +18,7 @@ export const BOOKING_GROUPS = {
 export type BookingGroup = keyof typeof BOOKING_GROUPS;
 
 const listSelect = {
-  id: true, number: true, status: true, paymentStatus: true, depositStatus: true, deliveryMethod: true,
+  id: true, number: true, kind: true, status: true, paymentStatus: true, depositStatus: true, deliveryMethod: true,
   startDate: true, endDate: true, pickupAt: true, returnAt: true, returnDeadline: true, contactName: true, totalDue: true,
 } satisfies Prisma.BookingSelect;
 
@@ -96,7 +96,14 @@ export async function getAdminBooking(actor: Actor, bookingId: string) {
     where: { bookingId },
     select: { id: true, type: true, amount: true, reversesEntryId: true },
   });
-  return { booking, balances: computeBalances(entries), canSeeFinance: hasPermission(actor, Permission.FINANCE) };
+  // The other order from the same cart (a rental and a purchase ordered together, D-066).
+  const linked = booking.checkoutGroupId
+    ? await db.booking.findMany({
+        where: { checkoutGroupId: booking.checkoutGroupId, id: { not: booking.id } },
+        select: { id: true, number: true, kind: true, status: true },
+      })
+    : [];
+  return { booking, linked, balances: computeBalances(entries), canSeeFinance: hasPermission(actor, Permission.FINANCE) };
 }
 export type AdminBooking = NonNullable<Awaited<ReturnType<typeof getAdminBooking>>>;
 
@@ -120,14 +127,21 @@ export async function adminStats(actor: Actor, now = new Date()) {
     unitsByState: Object.fromEntries(units.map((u) => [u.state, u._count._all])) as Record<string, number>,
   };
   if (!hasPermission(actor, Permission.FINANCE)) return { ...base, money: null };
-  const month = computeBalances(
-    await db.ledgerEntry.findMany({ where: { occurredAt: { gte: monthStart } }, select: { id: true, type: true, amount: true, reversesEntryId: true } }),
-  );
+  const monthEntries = await db.ledgerEntry.findMany({
+    where: { occurredAt: { gte: monthStart } },
+    select: { id: true, type: true, amount: true, reversesEntryId: true, booking: { select: { kind: true } } },
+  });
+  const month = computeBalances(monthEntries);
+  // Adjustments (price changes, cancellations) belong to the rentals or the purchases they were made for (D-066).
+  const salesMonth = computeBalances(monthEntries.filter((e) => e.booking?.kind === "SALE"), monthEntries);
+  const rentalsMonth = computeBalances(monthEntries.filter((e) => e.booking?.kind !== "SALE"), monthEntries);
   const all = computeBalances(await db.ledgerEntry.findMany({ select: { id: true, type: true, amount: true, reversesEntryId: true } }));
   return {
     ...base,
     money: {
-      rentRevenueMonth: month.rentCharged + month.adjustments,
+      rentRevenueMonth: rentalsMonth.rentCharged + rentalsMonth.adjustments,
+      /** Purchases this month (D-066): sold units after price changes and cancellations. */
+      saleRevenueMonth: salesMonth.saleCharged + salesMonth.adjustments,
       paymentsMonth: month.paid - month.refunded,
       depositsHeldNow: all.depositHeld,
       depositsWithheldMonth: month.depositWithheld,

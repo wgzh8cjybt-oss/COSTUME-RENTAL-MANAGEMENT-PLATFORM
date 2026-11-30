@@ -124,3 +124,12 @@ body {
   --c-accent-soft: color-mix(in srgb, var(--brand) 28%, transparent);
   color-scheme: dark;
 }
+
+/* Checkout details panel slides up (D-066). */
+@keyframes sheet-up {
+  from { transform: translateY(28px); opacity: 0.6; }
+  to { transform: none; opacity: 1; }
+}
+.sheet-up {
+  animation: sheet-up 0.22s ease-out;
+}

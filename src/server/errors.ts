@@ -5,6 +5,8 @@ export type DomainErrorCode =
   | "FORBIDDEN"
   | "SETTINGS_INCOMPLETE"
   | "UNAVAILABLE"
+  /** The costume has no sale price: it can only be rented (D-066). */
+  | "NOT_FOR_SALE"
   | "INVALID_TRANSITION"
   | "CONFLICT"
   | "TOO_SOON"

@@ -82,7 +82,55 @@ export const NOTIFICATION_TEXTS = {
     uk: "📍 Оновлено адресу самовивозу для бронювання <b>{number}</b>:\n{address}",
     ru: "📍 Обновлён адрес самовывоза для бронирования <b>{number}</b>:\n{address}",
   },
+  // Purchases (D-066). A purchase uses these instead of the rental texts above (see SALE_TEXT_OF).
+  "sale.confirmed": {
+    uk: "🛍 Замовлення на купівлю <b>{number}</b> оформлено!\n\n📦 {method}\n🗓 Отримання: {handover}\n💳 До сплати: <b>{total}</b>\n\nОплата: {payment}.{holdLine}\nУсі деталі — у розділі «Мої замовлення».",
+    ru: "🛍 Заказ на покупку <b>{number}</b> оформлен!\n\n📦 {method}\n🗓 Получение: {handover}\n💳 К оплате: <b>{total}</b>\n\nОплата: {payment}.{holdLine}\nВсе детали — в разделе «Мои заказы».",
+  },
+  "sale.completed": {
+    uk: "🛍 Замовлення <b>{number}</b> завершено. Дякуємо за покупку! 💜",
+    ru: "🛍 Заказ <b>{number}</b> завершён. Спасибо за покупку! 💜",
+  },
+  "sale.cancelled": {
+    uk: "Замовлення на купівлю <b>{number}</b> скасовано. Якщо це помилка — напишіть нам тут.",
+    ru: "Заказ на покупку <b>{number}</b> отменён. Если это ошибка — напишите нам здесь.",
+  },
+  "sale.hold_expired": {
+    uk: "⏳ Замовлення на купівлю <b>{number}</b> скасовано: оплату не отримано вчасно.",
+    ru: "⏳ Заказ на покупку <b>{number}</b> отменён: оплата не поступила вовремя.",
+  },
+  "sale.payment_awaited": {
+    uk: "💳 Очікуємо оплату за замовлення <b>{number}</b>: <b>{total}</b>.{holdLine}",
+    ru: "💳 Ожидаем оплату за заказ <b>{number}</b>: <b>{total}</b>.{holdLine}",
+  },
+  "sale.payment_confirmed": {
+    uk: "💜 Оплату {amount} за замовлення <b>{number}</b> отримано. Дякуємо!",
+    ru: "💜 Оплата {amount} за заказ <b>{number}</b> получена. Спасибо!",
+  },
+  "sale.shipped": {
+    uk: "🚚 Замовлення <b>{number}</b> вже їде до вас Новою Поштою!\nТТН: <code>{ttn}</code>",
+    ru: "🚚 Заказ <b>{number}</b> уже едет к вам Новой Почтой!\nТТН: <code>{ttn}</code>",
+  },
+  "sale.prices_changed": {
+    uk: "💰 Ціну замовлення <b>{number}</b> змінено. До сплати: <b>{total}</b>.",
+    ru: "💰 Цена заказа <b>{number}</b> изменена. К оплате: <b>{total}</b>.",
+  },
+  "sale.pickup_details_changed": {
+    uk: "📍 Оновлено адресу самовивозу для замовлення <b>{number}</b>:\n{address}",
+    ru: "📍 Обновлён адрес самовывоза для заказа <b>{number}</b>:\n{address}",
+  },
 } satisfies Record<string, Texts>;
+
+/** The purchase version of a rental text (D-066): same event, words about buying instead of renting. */
+export const SALE_TEXT_OF: Partial<Record<string, keyof typeof NOTIFICATION_TEXTS>> = {
+  "booking.cancelled": "sale.cancelled",
+  "booking.hold_expired": "sale.hold_expired",
+  "payment.awaited": "sale.payment_awaited",
+  "payment.confirmed": "sale.payment_confirmed",
+  "delivery.shipped": "sale.shipped",
+  "booking.prices_changed": "sale.prices_changed",
+  "pickup.details_changed": "sale.pickup_details_changed",
+};
 
 export type ClientNotificationKey = keyof typeof NOTIFICATION_TEXTS;
 
@@ -96,14 +144,14 @@ export const BOT_TEXTS = {
     ru: "Каталог будет открываться здесь кнопкой — подключаем в ближайшее время.",
   },
   btnCatalog: { uk: "🎭 Відкрити каталог", ru: "🎭 Открыть каталог" },
-  btnRentals: { uk: "📋 Мої оренди", ru: "📋 Мои аренды" },
+  btnRentals: { uk: "📋 Мої замовлення", ru: "📋 Мои заказы" },
   btnSupport: { uk: "💬 Підтримка", ru: "💬 Поддержка" },
   btnTerms: { uk: "📄 Умови оренди", ru: "📄 Условия аренды" },
   btnDetails: { uk: "Деталі", ru: "Детали" },
-  rentalsTitle: { uk: "📋 Ваші оренди:", ru: "📋 Ваши аренды:" },
+  rentalsTitle: { uk: "📋 Ваші замовлення:", ru: "📋 Ваши заказы:" },
   rentalsEmpty: {
-    uk: "У вас ще немає оренд. Оберіть костюм у каталозі — бронювання підтвердиться одразу 🎭",
-    ru: "У вас ещё нет аренд. Выберите костюм в каталоге — бронирование подтвердится сразу 🎭",
+    uk: "У вас ще немає замовлень. Оберіть костюм у каталозі — оренду чи купівлю підтвердимо одразу 🎭",
+    ru: "У вас ещё нет заказов. Выберите костюм в каталоге — аренду или покупку подтвердим сразу 🎭",
   },
   supportPrompt: {
     uk: "💬 Напишіть ваше питання одним повідомленням — ми передамо його менеджеру і відповімо тут.",

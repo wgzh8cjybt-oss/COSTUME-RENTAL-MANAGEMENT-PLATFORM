@@ -93,7 +93,10 @@ const STATUS_ACTION: Record<string, string> = {
 };
 
 export type PanelBooking = {
-  booking: { id: string; number: string; status: string; deliveryMethod: string; rentAmount: number; depositAmount: number; prepaymentAmount: number; billableDays: number };
+  booking: {
+    id: string; number: string; kind: "RENTAL" | "SALE"; status: string; deliveryMethod: string; rentAmount: number; depositAmount: number;
+    prepaymentAmount: number; saleAmount: number; billableDays: number;
+  };
   balances: { charged: number; netPaid: number; depositHeld: number; depositReceived: number } | null;
   actions: {
     transitions: string[];
@@ -116,8 +119,15 @@ export type PanelBooking = {
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Date.now()));
 const kop = (v: string) => Math.round(Number(v.replace(",", ".").replace(/\s/g, "")) * 100);
 
+/** Button text for a status; a purchase is completed by handing it over / delivering it (D-066). */
+function statusAction(s: string, b: PanelBooking["booking"]): string {
+  if (s === "COMPLETED") return b.deliveryMethod === "PICKUP" ? "🤝 Видано покупцю" : "📬 Доставлено покупцю";
+  return STATUS_ACTION[s] ?? s;
+}
+
 export function OrderActions({ data, onChange }: { data: PanelBooking; onChange: (d: PanelBooking) => void }) {
   const { actions: a, booking: b } = data;
+  const sale = b.kind === "SALE";
   const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const act = async (body: Record<string, unknown>, ok: string) => {
@@ -148,7 +158,7 @@ export function OrderActions({ data, onChange }: { data: PanelBooking; onChange:
           <div className="grid gap-2">
             {a.transitions.map((s) => (
               <Button key={s} variant="secondary" block disabled={busy} onClick={() => act({ type: "status", to: s }, "Статус оновлено.")}>
-                {STATUS_ACTION[s] ?? s}
+                {statusAction(s, b)}
               </Button>
             ))}
           </div>
@@ -156,11 +166,18 @@ export function OrderActions({ data, onChange }: { data: PanelBooking; onChange:
       )}
       {a.inspect.map((u) => <InspectForm key={u.unitId} unit={u} busy={busy} onSubmit={(body) => act({ type: "inspect", unitId: u.unitId, ...body }, `Огляд ${u.inventoryNumber} збережено.`)} />)}
       {a.money && <MoneyForm data={data} busy={busy} onSubmit={act} />}
-      {a.prices && <PricesForm key={`${b.rentAmount}:${b.depositAmount}:${b.prepaymentAmount}`} data={data} busy={busy} onSubmit={act} />}
+      {a.prices && sale && <SalePriceForm key={b.saleAmount} data={data} busy={busy} onSubmit={act} />}
+      {a.prices && !sale && <PricesForm key={`${b.rentAmount}:${b.depositAmount}:${b.prepaymentAmount}`} data={data} busy={busy} onSubmit={act} />}
       {a.waybill && <WaybillForm busy={busy} onSubmit={(direction, number) => act({ type: "waybill", direction, number }, "ТТН збережено.")} />}
       {a.pickupAddress && <TextAction title="Адреса видачі" placeholder="Нова адреса самовивозу" button="Змінити адресу (клієнт отримає сповіщення)" busy={busy} onSubmit={(address) => act({ type: "pickupAddress", address }, "Адресу оновлено.")} />}
       <RemindersBlock data={data} />
-      {a.canCancel && <CancelBlock busy={busy} onCancel={(reason) => act({ type: "cancel", reason }, "Бронювання скасовано, клієнт отримає сповіщення.")} />}
+      {a.canCancel && (
+        <CancelBlock
+          sale={sale}
+          busy={busy}
+          onCancel={(reason) => act({ type: "cancel", reason }, `${sale ? "Замовлення" : "Бронювання"} скасовано, клієнт отримає сповіщення.`)}
+        />
+      )}
     </div>
   );
 }
@@ -173,6 +190,39 @@ const isUah = (v: string) => /^\d+([.,]\d{1,2})?$/.test(v.replace(/\s/g, ""));
  * The owner changes the prices of this order (D-061): price per day for the whole order and the rent
  * are linked (one recalculates the other), the deposit for the whole order, a required reason.
  */
+/** A purchase has one price (D-066): the owner may change it with a reason (e.g. a discount). */
+function SalePriceForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolean; onSubmit: (b: Record<string, unknown>, ok: string) => Promise<boolean> }) {
+  const b = data.booking;
+  const [open, setOpen] = useState(false);
+  const [price, setPrice] = useState(uahText(b.saleAmount));
+  const [reason, setReason] = useState("");
+  const valid = isUah(price) && reason.trim().length >= 3;
+  const changed = valid && kop(price) !== b.saleAmount;
+  const submit = async () => {
+    if (!(await confirmDialog(`Змінити ціну покупки ${b.number} на ${price} ₴? Клієнт отримає сповіщення.`))) return;
+    await onSubmit({ type: "prices", saleAmount: kop(price), reason: reason.trim() }, "Ціну покупки змінено, клієнт отримає сповіщення.");
+  };
+  return (
+    <Section title="Ціна покупки">
+      <Card className="space-y-3">
+        {data.actions.manualPrices && <p className="text-sm text-hint">✏️ Змінено вручну: {data.actions.manualPrices.reason}</p>}
+        {!open ? (
+          <Button variant="secondary" block disabled={busy} onClick={() => setOpen(true)}>✏️ Змінити ціну покупки</Button>
+        ) : (
+          <>
+            <Field label="Ціна покупки разом, грн"><TextInput inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></Field>
+            <Field label="Причина (бачить лише команда)"><TextInput value={reason} onChange={(e) => setReason(e.target.value)} placeholder="напр. знижка постійному клієнту" /></Field>
+            {!isUah(price) && <p className="px-1 text-xs text-danger">Сума — число, до копійок: «1436,50».</p>}
+            <Button block disabled={!changed || busy} onClick={submit}>Зберегти ціну</Button>
+            <Button variant="ghost" block disabled={busy} onClick={() => setOpen(false)}>Скасувати</Button>
+            <p className="text-xs text-hint">Різниця записується в облік як коригування.</p>
+          </>
+        )}
+      </Card>
+    </Section>
+  );
+}
+
 function PricesForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolean; onSubmit: (b: Record<string, unknown>, ok: string) => Promise<boolean> }) {
   const b = data.booking;
   const days = b.billableDays;
@@ -237,7 +287,11 @@ function PricesForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolea
 
 function MoneyForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolean; onSubmit: (b: Record<string, unknown>, ok: string) => Promise<boolean> }) {
   const { suggested, finance } = data.actions;
-  const kinds = [
+  const sale = data.booking.kind === "SALE";
+  const kinds = sale
+    // A purchase: only its payment (no deposit, no prepayment, D-066).
+    ? [{ type: "payment", label: "Оплата покупки", suggested: suggested.payment }]
+    : [
     ...(suggested.prepayment > 0 ? [{ type: "prepayment", label: "Завдаток отримано", suggested: suggested.prepayment }] : []),
     { type: "payment", label: "Оплата оренди", suggested: suggested.payment },
     { type: "deposit", label: "Застава отримана", suggested: suggested.deposit },
@@ -401,13 +455,13 @@ function RemindersBlock({ data }: { data: PanelBooking }) {
   );
 }
 
-function CancelBlock({ busy, onCancel }: { busy: boolean; onCancel: (reason: string) => Promise<boolean> }) {
+function CancelBlock({ busy, onCancel, sale }: { busy: boolean; onCancel: (reason: string) => Promise<boolean>; sale?: boolean }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
-  if (!open) return <Button variant="danger" block onClick={() => setOpen(true)}>❌ Скасувати бронювання</Button>;
+  if (!open) return <Button variant="danger" block onClick={() => setOpen(true)}>{sale ? "❌ Скасувати замовлення" : "❌ Скасувати бронювання"}</Button>;
   return (
     <Card className="space-y-3">
-      <p className="font-semibold text-danger">Скасування бронювання</p>
+      <p className="font-semibold text-danger">{sale ? "Скасування замовлення" : "Скасування бронювання"}</p>
       <TextInput placeholder="Причина (видно в історії)" value={reason} onChange={(e) => setReason(e.target.value)} />
       <div className="grid grid-cols-2 gap-2">
         <Button variant="secondary" onClick={() => setOpen(false)}>Ні</Button>

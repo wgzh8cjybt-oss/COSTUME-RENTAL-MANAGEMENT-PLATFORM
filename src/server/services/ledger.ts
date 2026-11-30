@@ -21,6 +21,8 @@ type EntryLike = { id: string; type: LedgerEntryType; amount: number; reversesEn
 export type Balances = {
   charged: number;
   rentCharged: number;
+  /** Price of sold units (purchase orders, D-066). */
+  saleCharged: number;
   feesCharged: number;
   deliveryCharged: number;
   penaltyCharged: number;
@@ -41,7 +43,7 @@ export type Balances = {
  */
 export function computeBalances(entries: EntryLike[], lookupOnly: EntryLike[] = []): Balances {
   const b: Balances = {
-    charged: 0, rentCharged: 0, feesCharged: 0, deliveryCharged: 0, penaltyCharged: 0, adjustments: 0,
+    charged: 0, rentCharged: 0, saleCharged: 0, feesCharged: 0, deliveryCharged: 0, penaltyCharged: 0, adjustments: 0,
     paid: 0, refunded: 0, netPaid: 0,
     depositReceived: 0, depositRefunded: 0, depositWithheld: 0, depositHeld: 0, expenses: 0,
   };
@@ -57,6 +59,7 @@ export function computeBalances(entries: EntryLike[], lookupOnly: EntryLike[] = 
     }
     switch (type) {
       case "RENT_CHARGE": b.rentCharged += amount; b.charged += amount; break;
+      case "SALE_CHARGE": b.saleCharged += amount; b.charged += amount; break;
       case "FEE_CHARGE": b.feesCharged += amount; b.charged += amount; break;
       case "DELIVERY_CHARGE": b.deliveryCharged += amount; b.charged += amount; break;
       case "PENALTY_CHARGE": b.penaltyCharged += amount; b.charged += amount; break;

@@ -29,10 +29,12 @@ export type RangeCalendarProps = {
   readOnly?: boolean;
   /** Extra rule, e.g. pickup only on working weekdays. */
   isDayAllowed?: (day: string) => boolean;
+  /** One day instead of a range (e.g. when a purchase is picked up, D-066): start = end. */
+  single?: boolean;
 };
 
 /** Month calendar with free/busy days and two-tap range selection (start → end). */
-export function RangeCalendar({ start, end, minDate, availability, onChange, onMonthChange, readOnly, isDayAllowed }: RangeCalendarProps) {
+export function RangeCalendar({ start, end, minDate, availability, onChange, onMonthChange, readOnly, isDayAllowed, single }: RangeCalendarProps) {
   const { locale, t } = useApp();
   const initial = parse(start ?? minDate);
   const [cursor, setCursor] = useState({ y: initial.getUTCFullYear(), m: initial.getUTCMonth() });
@@ -57,6 +59,7 @@ export function RangeCalendar({ start, end, minDate, availability, onChange, onM
 
   const select = (day: string) => {
     if (readOnly) return;
+    if (single) return onChange(day, day);
     if (!start || end || day < start) return onChange(day, null);
     // The range must not cross a busy day.
     for (let d = start; d <= day; d = addDays(d, 1)) {

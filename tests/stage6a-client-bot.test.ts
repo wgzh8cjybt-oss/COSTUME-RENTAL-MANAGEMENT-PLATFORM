@@ -110,13 +110,13 @@ describe("client bot updates (stage 6A)", () => {
     expect(String(tg.messages()[0]!.body.text)).toContain("текстові");
   });
 
-  it("/rentals and the «Мої оренди» button list the customer's active bookings", async () => {
+  it("/rentals and the «Мої замовлення» button list the customer's active orders", async () => {
     const owner = await makeOwner();
     await configure(owner);
     const { variant } = await makeCostume(owner);
     const tg = fakeTelegram();
     await processClientUpdate(textUpdate("/rentals"), tg.api);
-    expect(String(tg.messages()[0]!.body.text)).toContain("ще немає оренд");
+    expect(String(tg.messages()[0]!.body.text)).toContain("ще немає замовлень"); // rentals and purchases (D-066)
     const customer = await db().customer.findUniqueOrThrow({ where: { telegramId: 900100200n } });
     const { number } = await book({ type: "CUSTOMER", customerId: customer.id }, pickupBooking(variant()));
     await processClientUpdate({

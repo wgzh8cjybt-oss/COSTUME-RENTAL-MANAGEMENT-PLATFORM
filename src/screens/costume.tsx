@@ -4,11 +4,11 @@ import Link from "next/link";
 import { useCallback, useState } from "react";
 import { api } from "@/client/api";
 import { useApp } from "@/client/app-context";
-import { useCart } from "@/client/cart";
+import { useCart, type CartMode } from "@/client/cart";
 import { formatMoney, kyivToday, pick } from "@/client/format";
 import { haptic } from "@/client/telegram";
 import { useFetch } from "@/client/use-fetch";
-import { BottomBar, Button, Card, Chip, ErrorState, Notice, Screen, Section, Skeleton, Stepper } from "@/ui/kit";
+import { BottomBar, Button, Card, Chip, ErrorState, Notice, Screen, Section, Skeleton, Stepper, cx } from "@/ui/kit";
 import { Gallery } from "@/ui/photo";
 import { RangeCalendar } from "@/ui/range-calendar";
 
@@ -16,6 +16,8 @@ type Variant = { id: string; sizeLabel: string; heightMinCm: number | null; heig
 type Product = {
   id: string; slug: string; kind: "COSTUME" | "ACCESSORY"; isInflatable: boolean; name: unknown; description: unknown; careInstructions: unknown;
   color: string | null; dayPrice: number; extraDayPrice: number | null; deposit: number; prepayment: number; minDays: number | null; maxDays: number | null;
+  /** Price to buy one piece (D-066); null = rent only. */
+  salePrice: number | null;
   category: { slug: string; name: unknown } | null;
   /** «Чим більше — тим вигідніше» (D-060). */
   quantityPrices: Array<{ quantity: number; dayPrice: number }>;
@@ -46,6 +48,8 @@ export function CostumeScreen({ slug }: { slug: string }) {
   const [qty, setQty] = useState(1);
   const [days, setDays] = useState<Record<string, boolean> | undefined>(undefined);
   const [added, setAdded] = useState(false);
+  /** «Орендувати» or «Купити» (D-066). */
+  const [mode, setMode] = useState<CartMode>("RENT");
 
   const loadMonth = useCallback(
     (from: string, to: string) => {
@@ -78,12 +82,15 @@ export function CostumeScreen({ slug }: { slug: string }) {
 
   const name = pick(product.name, locale);
   const variant = product.variants.find((v) => v.id === variantId) ?? product.variants[0];
+  const canBuy = product.salePrice !== null;
+  const buying = canBuy && mode === "BUY";
 
   const addToCart = () => {
     if (!variant) return;
     cart.add({
+      mode: buying ? "BUY" : "RENT",
       variantId: variant.id, productId: product.id, slug: product.slug, name: product.name, sizeLabel: variant.sizeLabel,
-      dayPrice: variant.dayPrice, deposit: variant.deposit, isAccessory: product.kind === "ACCESSORY",
+      dayPrice: variant.dayPrice, deposit: variant.deposit, salePrice: product.salePrice, isAccessory: product.kind === "ACCESSORY",
     }, qty);
     haptic("success");
     setAdded(true);
@@ -94,19 +101,51 @@ export function CostumeScreen({ slug }: { slug: string }) {
       <Gallery photos={product.photos} alt={name} />
       <div className="mt-4 space-y-1 px-1">
         <h1 className="text-[24px] font-bold leading-tight">{name}</h1>
-        <p className="text-lg">
-          <span className="font-bold text-accent">{formatMoney(variant?.dayPrice ?? product.dayPrice)}</span>
-          <span className="text-hint"> {t("common.perDay")}</span>
-        </p>
-        {variant?.extraDayPrice != null && variant.extraDayPrice !== variant.dayPrice && (
-          <p className="text-sm text-hint">{formatMoney(variant.extraDayPrice)} — {t("costume.extraDay")}</p>
+        {canBuy && (
+          <div className="my-2 grid grid-cols-2 gap-1 rounded-2xl bg-section p-1" role="tablist">
+            {(["RENT", "BUY"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="tab"
+                aria-selected={mode === m}
+                onClick={() => {
+                  setMode(m);
+                  setAdded(false);
+                  haptic("light");
+                }}
+                className={cx("min-h-10 rounded-xl text-[15px] font-semibold transition", mode === m ? "bg-accent text-white" : "text-hint")}
+              >
+                {t(m === "RENT" ? "costume.modeRent" : "costume.modeBuy")}
+              </button>
+            ))}
+          </div>
         )}
-        <p className="text-sm text-hint">{t("common.deposit")}: {formatMoney(variant?.deposit ?? product.deposit)}</p>
-        {product.prepayment > 0 && <p className="text-sm text-hint">{t("costume.prepayment")}: {formatMoney(product.prepayment)}</p>}
-        {product.minDays && <p className="text-sm text-hint">{t("costume.minDays")}: {product.minDays}</p>}
+        {buying ? (
+          <>
+            <p className="text-lg">
+              <span className="font-bold text-accent">{formatMoney(product.salePrice!)}</span>
+              <span className="text-hint"> · {t("costume.buyPrice").toLowerCase()}</span>
+            </p>
+            <p className="text-sm text-hint">{t("costume.buyNote")}</p>
+          </>
+        ) : (
+          <>
+            <p className="text-lg">
+              <span className="font-bold text-accent">{formatMoney(variant?.dayPrice ?? product.dayPrice)}</span>
+              <span className="text-hint"> {t("common.perDay")}</span>
+            </p>
+            {variant?.extraDayPrice != null && variant.extraDayPrice !== variant.dayPrice && (
+              <p className="text-sm text-hint">{formatMoney(variant.extraDayPrice)} — {t("costume.extraDay")}</p>
+            )}
+            <p className="text-sm text-hint">{t("common.deposit")}: {formatMoney(variant?.deposit ?? product.deposit)}</p>
+            {product.prepayment > 0 && <p className="text-sm text-hint">{t("costume.prepayment")}: {formatMoney(product.prepayment)}</p>}
+            {product.minDays && <p className="text-sm text-hint">{t("costume.minDays")}: {product.minDays}</p>}
+          </>
+        )}
       </div>
 
-      {product.quantityPrices.length > 0 && (
+      {!buying && product.quantityPrices.length > 0 && (
         <div className="mt-4 rounded-3xl bg-accent-soft p-4">
           <p className="font-semibold text-accent">{t("costume.quantityTitle")}</p>
           <ul className="mt-2 space-y-1 text-[15px]">
@@ -184,7 +223,7 @@ export function CostumeScreen({ slug }: { slug: string }) {
           </Section>
         )}
 
-        {variant && (
+        {variant && !buying && (
           <Section title={t("costume.calendar")}>
             <RangeCalendar key={variant.id} start={null} end={null} minDate={kyivToday()} availability={days} onChange={() => undefined} onMonthChange={loadMonth} readOnly />
             <p className="px-1 text-xs text-hint">{t("costume.calendarHint")}</p>
@@ -206,7 +245,10 @@ export function CostumeScreen({ slug }: { slug: string }) {
                     <Button
                       variant="secondary"
                       onClick={() => {
-                        cart.add({ variantId: v.id, productId: a.productId, slug: a.slug, name: a.name, sizeLabel: v.sizeLabel, dayPrice: v.dayPrice, deposit: v.deposit, isAccessory: true });
+                        cart.add({
+                          mode: "RENT", variantId: v.id, productId: a.productId, slug: a.slug, name: a.name, sizeLabel: v.sizeLabel,
+                          dayPrice: v.dayPrice, deposit: v.deposit, salePrice: null, isAccessory: true,
+                        });
                         haptic("light");
                       }}
                     >
@@ -229,7 +271,7 @@ export function CostumeScreen({ slug }: { slug: string }) {
         ) : (
           <div className="flex items-center gap-3">
             <Stepper value={qty} onChange={setQty} min={1} />
-            <Button block onClick={addToCart} disabled={!variant}>{t("costume.addToCart")}</Button>
+            <Button block onClick={addToCart} disabled={!variant}>{t(buying ? "costume.addToCartBuy" : "costume.addToCart")}</Button>
           </div>
         )}
       </BottomBar>

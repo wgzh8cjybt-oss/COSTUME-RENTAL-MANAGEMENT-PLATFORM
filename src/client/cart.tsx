@@ -2,7 +2,11 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
+/** «Орендувати» or «Купити» (D-066): the same costume can be in the cart both ways. */
+export type CartMode = "RENT" | "BUY";
+
 export type CartItem = {
+  mode: CartMode;
   variantId: string;
   productId: string;
   slug: string;
@@ -10,9 +14,13 @@ export type CartItem = {
   sizeLabel: string;
   dayPrice: number;
   deposit: number;
+  /** Price to buy one piece (null = rent only). */
+  salePrice: number | null;
   quantity: number;
   isAccessory: boolean;
 };
+
+const same = (i: Pick<CartItem, "variantId" | "mode">, variantId: string, mode: CartMode) => i.variantId === variantId && i.mode === mode;
 
 export type CartPeriod = {
   method: "PICKUP" | "NOVA_POSHTA";
@@ -30,9 +38,10 @@ type CartApi = CartState & {
   ready: boolean;
   count: number;
   add(item: Omit<CartItem, "quantity">, quantity?: number): void;
-  setQuantity(variantId: string, quantity: number): void;
+  setQuantity(variantId: string, mode: CartMode, quantity: number): void;
+  /** Rental alternatives: another size instead of an unavailable one. */
   replaceVariant(fromVariantId: string, to: Omit<CartItem, "quantity">): void;
-  remove(variantId: string): void;
+  remove(variantId: string, mode: CartMode): void;
   setPeriod(patch: Partial<CartPeriod>): void;
   clear(): void;
 };
@@ -47,8 +56,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time hydration from storage
-      if (saved) setState({ ...EMPTY, ...(JSON.parse(saved) as CartState) });
+      if (saved) {
+        const parsed = JSON.parse(saved) as CartState;
+        // Carts saved before purchases existed hold rentals only (D-066).
+        const items = (parsed.items ?? []).map((i) => ({ ...i, mode: i.mode ?? "RENT", salePrice: i.salePrice ?? null }));
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time hydration from storage
+        setState({ ...EMPTY, ...parsed, items });
+      }
     } catch {
       /* storage unavailable: start empty */
     }
@@ -66,26 +80,31 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const add = useCallback((item: Omit<CartItem, "quantity">, quantity = 1) => {
     setState((s) => {
-      const existing = s.items.find((i) => i.variantId === item.variantId);
+      const existing = s.items.find((i) => same(i, item.variantId, item.mode));
       const items = existing
-        ? s.items.map((i) => (i.variantId === item.variantId ? { ...i, quantity: Math.min(20, i.quantity + quantity) } : i))
+        ? s.items.map((i) => (same(i, item.variantId, item.mode) ? { ...i, quantity: Math.min(20, i.quantity + quantity) } : i))
         : [...s.items, { ...item, quantity }];
       return { ...s, items };
     });
   }, []);
-  const setQuantity = useCallback((variantId: string, quantity: number) => {
+  const setQuantity = useCallback((variantId: string, mode: CartMode, quantity: number) => {
     setState((s) => ({
       ...s,
-      items: quantity <= 0 ? s.items.filter((i) => i.variantId !== variantId) : s.items.map((i) => (i.variantId === variantId ? { ...i, quantity: Math.min(20, quantity) } : i)),
+      items: quantity <= 0
+        ? s.items.filter((i) => !same(i, variantId, mode))
+        : s.items.map((i) => (same(i, variantId, mode) ? { ...i, quantity: Math.min(20, quantity) } : i)),
     }));
   }, []);
   const replaceVariant = useCallback((fromVariantId: string, to: Omit<CartItem, "quantity">) => {
     setState((s) => ({
       ...s,
-      items: s.items.map((i) => (i.variantId === fromVariantId ? { ...to, quantity: i.quantity } : i)),
+      items: s.items.map((i) => (same(i, fromVariantId, "RENT") ? { ...to, mode: "RENT", quantity: i.quantity } : i)),
     }));
   }, []);
-  const remove = useCallback((variantId: string) => setState((s) => ({ ...s, items: s.items.filter((i) => i.variantId !== variantId) })), []);
+  const remove = useCallback(
+    (variantId: string, mode: CartMode) => setState((s) => ({ ...s, items: s.items.filter((i) => !same(i, variantId, mode)) })),
+    [],
+  );
   const setPeriod = useCallback((patch: Partial<CartPeriod>) => setState((s) => ({ ...s, period: { ...s.period, ...patch } })), []);
   const clear = useCallback(() => setState(EMPTY), []);
 

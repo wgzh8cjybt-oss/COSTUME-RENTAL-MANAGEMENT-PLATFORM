@@ -113,6 +113,8 @@ const productFields = {
   deposit: kopecks,
   /** «Завдаток» per piece, paid when ordering (D-063); independent of the price and the deposit. */
   prepayment: kopecks.max(100_000_000).optional(),
+  /** Price to buy one piece (D-066), kopecks ≥ 1; null = not for sale (rent only). */
+  salePrice: z.int().min(1).max(1_000_000_000).nullable().optional(),
   minDays: z.int().min(1).optional(),
   maxDays: z.int().min(1).optional(),
   bufferBeforeHours: z.int().min(0).max(24 * 60).optional(),

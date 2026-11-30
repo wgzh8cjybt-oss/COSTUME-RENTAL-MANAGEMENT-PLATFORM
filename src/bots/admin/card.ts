@@ -28,6 +28,8 @@ export const STATUS_CODES = {
   REX: "RETURN_EXPECTED",
   RSH: "RETURN_SHIPPED",
   RET: "RETURNED",
+  /** Purchases only (D-066): handed over / delivered — the sale is complete. */
+  CMP: "COMPLETED",
 } as const satisfies Record<string, BookingStatus>;
 
 const STATUS_BUTTON: Record<string, string> = {
@@ -43,22 +45,42 @@ const STATUS_BUTTON: Record<string, string> = {
   RETURNED: "↩️ Повернено",
 };
 
+/** A purchase: the pickup time or the day the parcel arrives (D-066). */
+export function handover(b: { pickupAt: Date | null; startDate: Date }): string {
+  return b.pickupAt ? formatDateTime(b.pickupAt) : formatDate(dbDateToLocal(b.startDate));
+}
+
+function statusButton(s: BookingStatus, b: { kind: string; deliveryMethod: string }): string {
+  if (s === "COMPLETED") return b.deliveryMethod === "PICKUP" ? "🤝 Видано покупцю" : "📬 Доставлено покупцю";
+  return STATUS_BUTTON[s]!;
+}
+
 export function period(b: { pickupAt: Date | null; returnAt: Date | null; startDate: Date; endDate: Date }): string {
   return b.pickupAt && b.returnAt
     ? `${formatDateTime(b.pickupAt)} – ${formatDateTime(b.returnAt)}`
     : `${formatDate(dbDateToLocal(b.startDate))} – ${formatDate(dbDateToLocal(b.endDate))}`;
 }
 
-export function bookingLine(b: { number: string; contactName: string; status: string; pickupAt: Date | null; returnAt: Date | null; startDate: Date; endDate: Date }): string {
+export function bookingLine(b: {
+  number: string; kind?: string; contactName: string; status: string; pickupAt: Date | null; returnAt: Date | null; startDate: Date; endDate: Date;
+}): string {
+  if (b.kind === "SALE") {
+    return `🛍 <b>${escapeHtml(b.number)}</b> · ${escapeHtml(b.contactName)}\nкупівля, отримання ${handover(b)} · ${uk(`status.${b.status}`)}`;
+  }
   return `<b>${escapeHtml(b.number)}</b> · ${escapeHtml(b.contactName)}\n${period(b)} · ${uk(`status.${b.status}`)}`;
 }
 
-export function renderCard({ booking: b, balances, canSeeFinance }: AdminBooking): string {
+export function renderCard({ booking: b, balances, canSeeFinance, linked }: AdminBooking): string {
   const lines: string[] = [];
-  lines.push(`<b>${escapeHtml(b.number)}</b> · ${uk(`status.${b.status}`)}`);
+  const sale = b.kind === "SALE";
+  lines.push(`${sale ? "🛍 Купівля " : ""}<b>${escapeHtml(b.number)}</b> · ${uk(`status.${b.status}`)}`);
   const username = b.customer.username ? ` (@${escapeHtml(b.customer.username)})` : "";
   lines.push(`👤 ${escapeHtml(b.contactName)} · ${escapeHtml(b.contactPhone)}${username}`);
-  lines.push(`🗓 ${period(b)} (${b.billableDays} ${dobyUk(b.billableDays)})`);
+  if (sale) lines.push(`🗓 Отримання: ${handover(b)}`);
+  else lines.push(`🗓 ${period(b)} (${b.billableDays} ${dobyUk(b.billableDays)})`);
+  for (const other of linked) {
+    lines.push(`🔗 Разом із ${other.kind === "SALE" ? "купівлею" : "орендою"} <b>${escapeHtml(other.number)}</b> — видати разом`);
+  }
   if (b.deliveryMethod === "PICKUP") {
     lines.push(`📦 Самовивіз${b.delivery?.pickupAddress ? `: ${escapeHtml(b.delivery.pickupAddress)}` : ""}`);
   } else {
@@ -67,23 +89,28 @@ export function renderCard({ booking: b, balances, canSeeFinance }: AdminBooking
     lines.push(`   Отримувач: ${escapeHtml([d?.recipientName, d?.recipientPhone].filter(Boolean).join(", "))}`);
     const out = d?.waybills.find((w) => w.direction === "OUTBOUND");
     const back = d?.waybills.find((w) => w.direction === "RETURN");
-    if (out || back) lines.push(`🧾 ТТН: ${out ? `<code>${out.number}</code>` : "—"} · повернення: ${back ? `<code>${back.number}</code>` : "—"}`);
+    if (sale && out) lines.push(`🧾 ТТН: <code>${out.number}</code>`);
+    else if (out || back) lines.push(`🧾 ТТН: ${out ? `<code>${out.number}</code>` : "—"} · повернення: ${back ? `<code>${back.number}</code>` : "—"}`);
   }
   for (const item of b.items) {
     const name = escapeHtml((item.product.name as { uk?: string })?.uk ?? item.product.sku);
     const units = item.units.map((u) => u.unit.inventoryNumber).join(", ");
-    lines.push(`🎭 ${name} · ${escapeHtml(item.variant.sizeLabel)} × ${item.quantity}${units ? ` — ${escapeHtml(units)}` : ""} · застава ${formatUAH(item.depositAmount)}`);
+    const money = sale ? formatUAH(item.saleAmount) : `застава ${formatUAH(item.depositAmount)}`;
+    lines.push(`🎭 ${name} · ${escapeHtml(item.variant.sizeLabel)} × ${item.quantity}${units ? ` — ${escapeHtml(units)}` : ""} · ${money}`);
   }
-  lines.push(`💰 Оренда ${formatUAH(b.rentAmount)} · Застава ${formatUAH(b.depositAmount)} · Разом ${formatUAH(b.totalDue)}`);
+  if (sale) lines.push(`💰 Купівля ${formatUAH(b.saleAmount)} · Разом ${formatUAH(b.totalDue)}`);
+  else lines.push(`💰 Оренда ${formatUAH(b.rentAmount)} · Застава ${formatUAH(b.depositAmount)} · Разом ${formatUAH(b.totalDue)}`);
   if (b.prepaymentAmount > 0) {
     const due = prepaymentDue(b.prepaymentAmount, balances);
     lines.push(`💰 Завдаток ${formatUAH(b.prepaymentAmount)} · ${due > 0 ? `очікуємо ${formatUAH(due)}` : "отримано ✅"}`);
   }
   const manual = manualPricesOf(b.pricingSnapshot);
   if (manual) lines.push(`✏️ Ціни змінено вручну: ${escapeHtml(manual.reason)}`);
-  lines.push(`💳 ${uk(`payment.${b.paymentStatus}`)} · 🔒 ${uk(`deposit.${b.depositStatus}`)}`);
+  lines.push(sale ? `💳 ${uk(`payment.${b.paymentStatus}`)}` : `💳 ${uk(`payment.${b.paymentStatus}`)} · 🔒 ${uk(`deposit.${b.depositStatus}`)}`);
   if (canSeeFinance) {
-    lines.push(`   Сплачено: ${formatUAH(balances.netPaid)} з ${formatUAH(balances.charged)} · застава на руках: ${formatUAH(balances.depositHeld)}`);
+    lines.push(sale
+      ? `   Сплачено: ${formatUAH(balances.netPaid)} з ${formatUAH(balances.charged)}`
+      : `   Сплачено: ${formatUAH(balances.netPaid)} з ${formatUAH(balances.charged)} · застава на руках: ${formatUAH(balances.depositHeld)}`);
   }
   if (b.holdExpiresAt && b.paymentStatus === "UNPAID") lines.push(`⏳ Без оплати скасується ${formatDateTime(b.holdExpiresAt)}`);
   if (b.comment) lines.push(`💬 ${escapeHtml(b.comment)}`);
@@ -96,9 +123,11 @@ export function cardButtons({ booking: b, balances }: AdminBooking, actor: Actor
   const rows: InlineButton[][] = [];
   const id = b.id;
   const status = b.status;
+  const sale = b.kind === "SALE";
   const transitions = Object.entries(STATUS_CODES)
-    .filter(([, s]) => s !== status && canTransition(status, s, b.deliveryMethod))
-    .map(([code, s]) => ({ text: STATUS_BUTTON[s]!, callback_data: `st:${code}:${id}` }));
+    // Rentals complete after the inspection, never by a plain button.
+    .filter(([, s]) => s !== status && (sale || s !== "COMPLETED") && canTransition(status, s, b.deliveryMethod, b.kind))
+    .map(([code, s]) => ({ text: statusButton(s, b), callback_data: `st:${code}:${id}` }));
   for (let i = 0; i < transitions.length; i += 2) rows.push(transitions.slice(i, i + 2));
 
   if (status === "RETURNED" || status === "INSPECTION") rows.push([{ text: "🔍 Огляд після повернення", callback_data: `a:insp:${id}` }]);
@@ -107,8 +136,9 @@ export function cardButtons({ booking: b, balances }: AdminBooking, actor: Actor
   const prepared = PREPARED.includes(status);
   const out = OUT_WITH_CUSTOMER.includes(status);
   const edit: InlineButton[] = [];
-  if (pre || prepared || out) edit.push({ text: out ? "🗓 Змінити кінець" : "🗓 Змінити дати", callback_data: `a:dates:${id}` });
-  if (pre) edit.push({ text: "🧺 Склад", callback_data: `a:items:${id}` });
+  // A purchase has no dates and its items are not edited (cancel and order again).
+  if (!sale && (pre || prepared || out)) edit.push({ text: out ? "🗓 Змінити кінець" : "🗓 Змінити дати", callback_data: `a:dates:${id}` });
+  if (!sale && pre) edit.push({ text: "🧺 Склад", callback_data: `a:items:${id}` });
   if (pre || prepared) edit.push({ text: "🔁 Екземпляр", callback_data: `a:reas:${id}` });
   if (edit.length) rows.push(edit);
 
@@ -119,10 +149,9 @@ export function cardButtons({ booking: b, balances }: AdminBooking, actor: Actor
   if (logistics.length) rows.push(logistics);
 
   if (hasPermission(actor, Permission.PAYMENTS_RECORD) && status !== "CANCELLED") {
-    rows.push([
-      { text: "💵 Оплата", callback_data: `a:pay:${id}` },
-      { text: "🔒 Застава отримана", callback_data: `a:dep:${id}` },
-    ]);
+    rows.push(sale
+      ? [{ text: "💵 Оплата", callback_data: `a:pay:${id}` }]
+      : [{ text: "💵 Оплата", callback_data: `a:pay:${id}` }, { text: "🔒 Застава отримана", callback_data: `a:dep:${id}` }]);
   }
   if (hasPermission(actor, Permission.FINANCE) && balances.depositHeld > 0) {
     rows.push([
@@ -133,7 +162,9 @@ export function cardButtons({ booking: b, balances }: AdminBooking, actor: Actor
   // Prices of the order are changed in the panel (Mini App): the button opens this order there (D-062).
   const panelOrder = miniAppUrl(`/admin/orders/${id}`);
   if (open && panelOrder && hasPermission(actor, Permission.FINANCE)) rows.push([{ text: "✏️ Змінити ціни", web_app: { url: panelOrder } }]);
-  if (canTransition(status, "CANCELLED", b.deliveryMethod)) rows.push([{ text: "❌ Скасувати бронювання", callback_data: `a:cncl:${id}` }]);
+  if (canTransition(status, "CANCELLED", b.deliveryMethod, b.kind)) {
+    rows.push([{ text: sale ? "❌ Скасувати замовлення" : "❌ Скасувати бронювання", callback_data: `a:cncl:${id}` }]);
+  }
   rows.push([{ text: "🔄 Оновити", callback_data: `bk:${id}` }]);
   return { inline_keyboard: rows };
 }

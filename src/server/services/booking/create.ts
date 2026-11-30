@@ -4,7 +4,7 @@ import type { Product, ProductVariant } from "@/generated/prisma/client";
 import { addMinutes, diffDays, isLocalDate, isLocalDateTime, kyivDateOf, kyivLocalToInstant, localDateToDb, wallClockMinutes } from "@/lib/dates";
 import { normalizeUaPhone } from "@/lib/phone";
 import { getPrisma } from "@/server/db/client";
-import { isUniqueViolation, withTransaction, type Db } from "@/server/db/tx";
+import { isUniqueViolation, withTransaction, type Db, type Tx } from "@/server/db/tx";
 import { actorId, type Actor } from "@/server/auth/actor";
 import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError, isDomainError } from "@/server/errors";
@@ -306,6 +306,43 @@ export async function suggestAlternatives(
 
 export type CreateBookingResult = { bookingId: string; number: string; replayed: boolean };
 
+/** A rental validated before its transaction (shared by «Забронювати» and the mixed cart, D-066). */
+export type RentalPlan = {
+  customerId: string;
+  input: z.infer<typeof createBookingInput>;
+  settings: BusinessSettings;
+  rules: BookingRules;
+  period: RentalPeriod;
+  lines: BookingLine[];
+  days: number;
+  now: Date;
+  /** Set when a purchase is created together with this rental (one cart). */
+  checkoutGroupId?: string | null;
+};
+
+export async function planRental(
+  db: Db,
+  actor: Actor,
+  input: z.infer<typeof createBookingInput>,
+  customerId: string,
+  now: Date,
+): Promise<RentalPlan> {
+  const settings = await getSettings(db);
+  const rules = requireBookingRules(settings, input.deliveryMethod);
+  const period = buildPeriod(input);
+  const lines = await loadLines(db, input.items, { publishedOnly: actor.type === "CUSTOMER" });
+  const days = validateRentalTerms(lines, period, rules, now, settings.rental.minRentalHours);
+  if (actor.type === "CUSTOMER") assertPickupSlots(settings, period);
+  return { customerId, input, settings, rules, period, lines, days, now };
+}
+
+/** UNAVAILABLE from a rental, with other sizes / dates / similar costumes to offer. */
+export async function withRentalAlternatives(db: Db, plan: RentalPlan, error: DomainError): Promise<DomainError> {
+  const details = error.details as { lines: UnavailableLine[] };
+  const alternatives = await suggestAlternatives(db, plan.lines, details.lines, plan.period, plan.rules, plan.now);
+  return new DomainError("UNAVAILABLE", error.message, { ...details, alternatives });
+}
+
 /**
  * Creates a booking and auto-confirms it (RESERVED) after an atomic availability check
  * over physical units with buffers (SPEC §7). Payment and deposit stay independent.
@@ -333,153 +370,9 @@ export async function createBooking(
   });
   if (existing) return { bookingId: existing.id, number: existing.number, replayed: true };
 
-  const settings = await getSettings(db);
-  const rules = requireBookingRules(settings, input.deliveryMethod);
-  const period = buildPeriod(input);
-  const lines = await loadLines(db, input.items, { publishedOnly: actor.type === "CUSTOMER" });
-  const days = validateRentalTerms(lines, period, rules, now, settings.rental.minRentalHours);
-  if (actor.type === "CUSTOMER") assertPickupSlots(settings, period);
-
+  const plan = await planRental(db, actor, input, customerId, now);
   try {
-    return await withTransaction(async (tx) => {
-      // 1. Lock and pick physical units for every line (deterministic order).
-      const picked: Array<{ line: BookingLine; occ: Occupancy; units: UnitLockRow[] }> = [];
-      const unavailable: UnavailableLine[] = [];
-      for (const line of lines) {
-        const occ = computeOccupancy(period, rules, line.variant.product);
-        const units = await pickUnits(tx, {
-          variantId: line.variant.id,
-          quantity: line.quantity,
-          occ,
-          isInflatable: line.variant.product.isInflatable,
-        });
-        if (units.length < line.quantity) {
-          unavailable.push({
-            variantId: line.variant.id, productId: line.variant.productId, requested: line.quantity, available: units.length,
-          });
-        }
-        picked.push({ line, occ, units });
-      }
-      if (unavailable.length > 0) {
-        throw new DomainError("UNAVAILABLE", "Some costumes are not available for these dates", { lines: unavailable });
-      }
-
-      // 2. Price from the units actually assigned (unit overrides apply, D-020).
-      const unitPrices = picked.flatMap((p) =>
-        p.units.map((u) => ({ ...resolveUnitPrice(p.line.variant.product, p.line.variant, u), quantityGroup: quantityGroupOf(p.line.variant.product) })),
-      );
-      const quote = buildQuote({
-        days,
-        units: unitPrices,
-        rental: settings.rental,
-        deliveryAmount: input.deliveryMethod === "PICKUP" ? 0 : null,
-      });
-
-      // 3. Persist booking, lines, unit slots, allocations, delivery, history, ledger.
-      const number = await nextBookingNumber(tx, now);
-      const holdExpiresAt =
-        settings.prepayment.enabled && settings.prepayment.holdMinutes
-          ? addMinutes(now, settings.prepayment.holdMinutes)
-          : null;
-      const booking = await tx.booking.create({
-        data: {
-          number,
-          customerId,
-          status: "RESERVED",
-          source: input.source,
-          deliveryMethod: input.deliveryMethod,
-          startDate: localDateToDb(period.startDate),
-          endDate: localDateToDb(period.endDate),
-          pickupAt: period.method === "PICKUP" ? period.pickupAt : null,
-          returnAt: period.method === "PICKUP" ? period.returnAt : null,
-          returnDeadline: returnDeadline(period),
-          billableDays: days,
-          holdExpiresAt,
-          contactName: input.contactName,
-          contactPhone: input.contactPhone,
-          comment: input.comment,
-          locale: input.locale,
-          rentAmount: quote.rentAmount,
-          discountAmount: quote.discountAmount,
-          feesAmount: quote.feesAmount,
-          deliveryAmount: quote.deliveryAmount,
-          depositAmount: quote.depositAmount,
-          prepaymentAmount: quote.prepaymentAmount,
-          totalDue: quote.totalDue,
-          pricingSnapshot: quote as unknown as Prisma.InputJsonValue,
-          idempotencyKey: input.idempotencyKey,
-          createdAt: now,
-        },
-      });
-
-      let unitIndex = 0;
-      for (const [i, p] of picked.entries()) {
-        const lineUnits = p.units.map((u) => ({ unit: u, price: quote.units[unitIndex++]! }));
-        const item = await tx.bookingItem.create({
-          data: {
-            bookingId: booking.id,
-            productId: p.line.variant.productId,
-            variantId: p.line.variant.id,
-            quantity: p.line.quantity,
-            rentAmount: lineUnits.reduce((s, x) => s + x.price.rent, 0),
-            depositAmount: lineUnits.reduce((s, x) => s + x.price.deposit, 0),
-            sortOrder: i,
-          },
-        });
-        for (const { unit, price } of lineUnits) {
-          const slot = await tx.bookingItemUnit.create({
-            data: {
-              bookingItemId: item.id, unitId: unit.id, dayPrice: price.dayPrice, extraDayPrice: price.extraDayPrice,
-              rentAmount: price.rent, depositAmount: price.deposit,
-            },
-          });
-          await createBookingAllocation(tx, { unitId: unit.id, bookingItemUnitId: slot.id, occ: p.occ, createdById: actorId(actor) });
-        }
-      }
-
-      await tx.delivery.create({
-        data: {
-          bookingId: booking.id,
-          method: input.deliveryMethod,
-          ...(input.novaPoshta
-            ? {
-                recipientName: input.novaPoshta.recipientName, recipientPhone: input.novaPoshta.recipientPhone,
-                city: input.novaPoshta.city, cityRef: input.novaPoshta.cityRef,
-                warehouse: input.novaPoshta.warehouse, warehouseRef: input.novaPoshta.warehouseRef,
-              }
-            : { pickupAddress: settings.pickup.address, pickupInstructions: settings.pickup.instructions }),
-        },
-      });
-
-      await tx.bookingStatusHistory.create({
-        data: { bookingId: booking.id, fromStatus: null, toStatus: "RESERVED", actorType: "SYSTEM", reason: "auto_confirmed" },
-      });
-
-      if (quote.rentAmount > 0) {
-        await postEntry(tx, actor, { bookingId: booking.id, type: "RENT_CHARGE", amount: quote.rentAmount, occurredAt: now });
-      }
-      for (const fee of quote.fees) {
-        await postEntry(tx, actor, { bookingId: booking.id, type: "FEE_CHARGE", amount: fee.amount, reason: fee.code, occurredAt: now });
-      }
-      await refreshMoneyStatus(tx, booking.id);
-
-      if (actor.type === "CUSTOMER") {
-        // Remember the phone to prefill the next checkout (needed for the rental anyway).
-        await tx.customer.update({ where: { id: customerId }, data: { phone: input.contactPhone } });
-      }
-      await audit(tx, actor, "booking.create", { type: "Booking", id: booking.id }, { number, totalDue: quote.totalDue });
-      const payload = {
-        number, startDate: period.startDate, endDate: period.endDate, deliveryMethod: input.deliveryMethod,
-        rentAmount: quote.rentAmount, depositAmount: quote.depositAmount, totalDue: quote.totalDue,
-        holdExpiresAt: holdExpiresAt?.toISOString() ?? null,
-      };
-      await notifyCustomer(tx, { customerId, bookingId: booking.id, template: Template.BOOKING_CONFIRMED, eventKey: booking.id, payload });
-      await notifyStaff(tx, {
-        bookingId: booking.id, template: Template.ADMIN_NEW_BOOKING, eventKey: booking.id,
-        payload: { ...payload, contactName: input.contactName, contactPhone: input.contactPhone, paymentStatus: "UNPAID" },
-      });
-      return { bookingId: booking.id, number, replayed: false };
-    });
+    return await withTransaction((tx) => createRentalInTx(tx, actor, plan));
   } catch (error) {
     if (isUniqueViolation(error)) {
       // Same idempotency key submitted concurrently: return the booking that won.
@@ -489,13 +382,164 @@ export async function createBooking(
       });
       if (winner) return { bookingId: winner.id, number: winner.number, replayed: true };
     }
-    if (isDomainError(error, "UNAVAILABLE")) {
-      const details = error.details as { lines: UnavailableLine[] };
-      const alternatives = await suggestAlternatives(db, lines, details.lines, period, rules, now);
-      throw new DomainError("UNAVAILABLE", error.message, { ...details, alternatives });
-    }
+    if (isDomainError(error, "UNAVAILABLE")) throw await withRentalAlternatives(db, plan, error);
     throw error;
   }
+}
+
+/** The rental inside a transaction: lock and pick units, price, persist, ledger, notifications. */
+export async function createRentalInTx(tx: Tx, actor: Actor, plan: RentalPlan): Promise<CreateBookingResult> {
+  const { customerId, input, settings, rules, period, lines, days, now } = plan;
+  // 1. Lock and pick physical units for every line (deterministic order).
+  const picked: Array<{ line: BookingLine; occ: Occupancy; units: UnitLockRow[] }> = [];
+  const unavailable: UnavailableLine[] = [];
+  for (const line of lines) {
+    const occ = computeOccupancy(period, rules, line.variant.product);
+    const units = await pickUnits(tx, {
+      variantId: line.variant.id,
+      quantity: line.quantity,
+      occ,
+      isInflatable: line.variant.product.isInflatable,
+    });
+    if (units.length < line.quantity) {
+      unavailable.push({
+        variantId: line.variant.id, productId: line.variant.productId, requested: line.quantity, available: units.length,
+      });
+    }
+    picked.push({ line, occ, units });
+  }
+  if (unavailable.length > 0) {
+    throw new DomainError("UNAVAILABLE", "Some costumes are not available for these dates", { lines: unavailable });
+  }
+
+  // 2. Price from the units actually assigned (unit overrides apply, D-020).
+  const unitPrices = picked.flatMap((p) =>
+    p.units.map((u) => ({ ...resolveUnitPrice(p.line.variant.product, p.line.variant, u), quantityGroup: quantityGroupOf(p.line.variant.product) })),
+  );
+  const quote = buildQuote({
+    days,
+    units: unitPrices,
+    rental: settings.rental,
+    deliveryAmount: input.deliveryMethod === "PICKUP" ? 0 : null,
+  });
+
+  // 3. Persist booking, lines, unit slots, allocations, delivery, history, ledger.
+  const number = await nextBookingNumber(tx, now);
+  const holdExpiresAt =
+    settings.prepayment.enabled && settings.prepayment.holdMinutes
+      ? addMinutes(now, settings.prepayment.holdMinutes)
+      : null;
+  const booking = await tx.booking.create({
+    data: {
+      number,
+      customerId,
+      status: "RESERVED",
+      source: input.source,
+      deliveryMethod: input.deliveryMethod,
+      startDate: localDateToDb(period.startDate),
+      endDate: localDateToDb(period.endDate),
+      pickupAt: period.method === "PICKUP" ? period.pickupAt : null,
+      returnAt: period.method === "PICKUP" ? period.returnAt : null,
+      returnDeadline: returnDeadline(period),
+      billableDays: days,
+      holdExpiresAt,
+      contactName: input.contactName,
+      contactPhone: input.contactPhone,
+      comment: input.comment,
+      locale: input.locale,
+      rentAmount: quote.rentAmount,
+      discountAmount: quote.discountAmount,
+      feesAmount: quote.feesAmount,
+      deliveryAmount: quote.deliveryAmount,
+      depositAmount: quote.depositAmount,
+      prepaymentAmount: quote.prepaymentAmount,
+      totalDue: quote.totalDue,
+      pricingSnapshot: quote as unknown as Prisma.InputJsonValue,
+      idempotencyKey: input.idempotencyKey,
+      checkoutGroupId: plan.checkoutGroupId ?? null,
+      createdAt: now,
+    },
+  });
+
+  let unitIndex = 0;
+  for (const [i, p] of picked.entries()) {
+    const lineUnits = p.units.map((u) => ({ unit: u, price: quote.units[unitIndex++]! }));
+    const item = await tx.bookingItem.create({
+      data: {
+        bookingId: booking.id,
+        productId: p.line.variant.productId,
+        variantId: p.line.variant.id,
+        quantity: p.line.quantity,
+        rentAmount: lineUnits.reduce((s, x) => s + x.price.rent, 0),
+        depositAmount: lineUnits.reduce((s, x) => s + x.price.deposit, 0),
+        sortOrder: i,
+      },
+    });
+    for (const { unit, price } of lineUnits) {
+      const slot = await tx.bookingItemUnit.create({
+        data: {
+          bookingItemId: item.id, unitId: unit.id, dayPrice: price.dayPrice, extraDayPrice: price.extraDayPrice,
+          rentAmount: price.rent, depositAmount: price.deposit,
+        },
+      });
+      await createBookingAllocation(tx, { unitId: unit.id, bookingItemUnitId: slot.id, occ: p.occ, createdById: actorId(actor) });
+    }
+  }
+
+  await createDeliveryRow(tx, booking.id, input, settings);
+
+  await tx.bookingStatusHistory.create({
+    data: { bookingId: booking.id, fromStatus: null, toStatus: "RESERVED", actorType: "SYSTEM", reason: "auto_confirmed" },
+  });
+
+  if (quote.rentAmount > 0) {
+    await postEntry(tx, actor, { bookingId: booking.id, type: "RENT_CHARGE", amount: quote.rentAmount, occurredAt: now });
+  }
+  for (const fee of quote.fees) {
+    await postEntry(tx, actor, { bookingId: booking.id, type: "FEE_CHARGE", amount: fee.amount, reason: fee.code, occurredAt: now });
+  }
+  await refreshMoneyStatus(tx, booking.id);
+
+  if (actor.type === "CUSTOMER") {
+    // Remember the phone to prefill the next checkout (needed for the rental anyway).
+    await tx.customer.update({ where: { id: customerId }, data: { phone: input.contactPhone } });
+  }
+  await audit(tx, actor, "booking.create", { type: "Booking", id: booking.id }, { number, totalDue: quote.totalDue });
+  const payload = {
+    number, startDate: period.startDate, endDate: period.endDate, deliveryMethod: input.deliveryMethod,
+    rentAmount: quote.rentAmount, depositAmount: quote.depositAmount, totalDue: quote.totalDue,
+    holdExpiresAt: holdExpiresAt?.toISOString() ?? null,
+  };
+  await notifyCustomer(tx, { customerId, bookingId: booking.id, template: Template.BOOKING_CONFIRMED, eventKey: booking.id, payload });
+  await notifyStaff(tx, {
+    bookingId: booking.id, template: Template.ADMIN_NEW_BOOKING, eventKey: booking.id,
+    payload: { ...payload, contactName: input.contactName, contactPhone: input.contactPhone, paymentStatus: "UNPAID" },
+  });
+  return { bookingId: booking.id, number, replayed: false };
+}
+
+export type NovaPoshtaRecipient = NonNullable<z.infer<typeof createBookingInput>["novaPoshta"]>;
+
+/** Delivery row of an order: Nova Poshta recipient (for the TTN) or the pickup address. */
+export async function createDeliveryRow(
+  tx: Tx,
+  bookingId: string,
+  input: { deliveryMethod: "PICKUP" | "NOVA_POSHTA"; novaPoshta?: NovaPoshtaRecipient },
+  settings: BusinessSettings,
+) {
+  await tx.delivery.create({
+    data: {
+      bookingId,
+      method: input.deliveryMethod,
+      ...(input.novaPoshta
+        ? {
+            recipientName: input.novaPoshta.recipientName, recipientPhone: input.novaPoshta.recipientPhone,
+            city: input.novaPoshta.city, cityRef: input.novaPoshta.cityRef,
+            warehouse: input.novaPoshta.warehouse, warehouseRef: input.novaPoshta.warehouseRef,
+          }
+        : { pickupAddress: settings.pickup.address, pickupInstructions: settings.pickup.instructions }),
+    },
+  });
 }
 
 /** Booking card with lines, assigned units and delivery (for bots / Mini App). */

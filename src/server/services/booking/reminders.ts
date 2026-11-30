@@ -22,7 +22,10 @@ export async function enqueueReturnReminders(opts: { now?: Date } = {}): Promise
   });
   let queued = 0;
   for (const b of due) {
-    const passed = hours.filter((h) => b.returnDeadline.getTime() - h * 3_600_000 <= now.getTime());
+    // Only rentals have a return deadline (a purchase never comes back, D-066).
+    const deadline = b.returnDeadline;
+    if (!deadline) continue;
+    const passed = hours.filter((h) => deadline.getTime() - h * 3_600_000 <= now.getTime());
     if (passed.length === 0) continue;
     const h = Math.min(...passed);
     await withTransaction(async (tx) => {

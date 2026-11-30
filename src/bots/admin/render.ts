@@ -28,6 +28,12 @@ export async function renderAdminNotification(
       if (!data) return null;
       return { text: `🆕 <b>Нове бронювання</b>\n\n${renderCard(data)}`, replyMarkup: cardButtons(data, actor) };
     }
+    case "admin.new_sale": {
+      if (!n.bookingId) return null;
+      const data = await getAdminBooking(actor, n.bookingId);
+      if (!data) return null;
+      return { text: `🛍 <b>Нове замовлення на купівлю</b>\n\n${renderCard(data)}`, replyMarkup: cardButtons(data, actor) };
+    }
     case "admin.online_payment": {
       const amount = typeof p.amount === "number" ? formatUAH(p.amount) : "";
       const split = typeof p.depositPart === "number" && p.depositPart > 0
@@ -40,7 +46,10 @@ export async function renderAdminNotification(
       };
     }
     case "admin.booking_cancelled":
-      return { text: `❌ Бронювання <b>${str(p.number)}</b> скасовано.\nПричина: ${str(p.reason) || "—"}`, replyMarkup: n.bookingId ? openButton(n.bookingId) : undefined };
+      return {
+        text: `❌ ${p.kind === "SALE" ? "Замовлення на купівлю" : "Бронювання"} <b>${str(p.number)}</b> скасовано.\nПричина: ${str(p.reason) || "—"}`,
+        replyMarkup: n.bookingId ? openButton(n.bookingId) : undefined,
+      };
     case "admin.unit_conflict":
       return {
         text: `⚠️ <b>${str(p.number)}</b>: закріплений екземпляр став недоступним (${str(p.reason)}), а вільної заміни немає. Переназначте екземпляр або змініть бронювання.`,

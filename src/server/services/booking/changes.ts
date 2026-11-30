@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { localDateToDb } from "@/lib/dates";
 import { getPrisma } from "@/server/db/client";
-import { withTransaction } from "@/server/db/tx";
+import { withTransaction, type Tx } from "@/server/db/tx";
 import { actorId, type Actor } from "@/server/auth/actor";
 import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
@@ -54,6 +54,7 @@ export async function changeBookingDates(actor: Actor, raw: z.input<typeof chang
         },
       },
     });
+    if (booking.kind === "SALE") throw new DomainError("INVALID_TRANSITION", "A purchase has no rental dates");
     const preHandover = PRE_HANDOVER.includes(booking.status);
     const sameUnitsOnly = PREPARED.includes(booking.status) || OUT_WITH_CUSTOMER.includes(booking.status);
     if (!preHandover && !sameUnitsOnly) {
@@ -219,9 +220,13 @@ export const changePricesInput = z
     depositAmount: z.int().min(0).max(1_000_000_000).optional(),
     /** «Завдаток» for the whole order, kopecks; omitted = unchanged (D-063). */
     prepaymentAmount: z.int().min(0).max(1_000_000_000).optional(),
+    /** Purchase only (D-066): the price of the whole purchase, kopecks. */
+    saleAmount: z.int().min(0).max(1_000_000_000).optional(),
     reason: z.string().trim().min(3).max(500),
   })
-  .refine((v) => v.rentAmount !== undefined || v.depositAmount !== undefined || v.prepaymentAmount !== undefined, { message: "nothing-to-change" });
+  .refine((v) => v.rentAmount !== undefined || v.depositAmount !== undefined || v.prepaymentAmount !== undefined || v.saleAmount !== undefined, {
+    message: "nothing-to-change",
+  });
 
 /**
  * The owner changes the prices of an existing order (D-061): the rent for the whole order — a discount
@@ -248,6 +253,8 @@ export async function changeBookingPrices(actor: Actor, raw: z.input<typeof chan
     if (booking.status === "CANCELLED" || booking.status === "COMPLETED") {
       throw new DomainError("INVALID_TRANSITION", `Prices cannot be changed in status ${booking.status}`);
     }
+    if (booking.kind === "SALE") return changeSalePrice(tx, actor, booking, input, now);
+    if (input.saleAmount !== undefined) throw new DomainError("VALIDATION", "A rental has no sale price");
     const rent = input.rentAmount ?? booking.rentAmount;
     const deposit = input.depositAmount ?? booking.depositAmount;
     const prepayment = input.prepaymentAmount ?? booking.prepaymentAmount;
@@ -310,6 +317,53 @@ export async function changeBookingPrices(actor: Actor, raw: z.input<typeof chan
   });
 }
 
+type PricedBooking = Prisma.BookingGetPayload<{ include: { items: { include: { units: true } } } }>;
+
+/**
+ * A purchase has one price (D-066): the owner may change it by hand with a reason, like the rent of a
+ * rental (D-061). The difference goes to the journal as a charge adjustment; per unit prices follow.
+ */
+async function changeSalePrice(tx: Tx, actor: Actor, booking: PricedBooking, input: z.infer<typeof changePricesInput>, now: Date) {
+  if (input.rentAmount !== undefined || input.depositAmount !== undefined || input.prepaymentAmount !== undefined) {
+    throw new DomainError("VALIDATION", "A purchase has only its price (no rent, deposit or prepayment)");
+  }
+  const sale = input.saleAmount ?? booking.saleAmount;
+  if (sale === booking.saleAmount) {
+    return { changed: false, saleAmount: sale, rentAmount: 0, depositAmount: 0, prepaymentAmount: 0, totalDue: booking.totalDue, rentDiff: 0 };
+  }
+  const diff = sale - booking.saleAmount;
+  await postEntry(tx, actor, { bookingId: booking.id, type: "CHARGE_ADJUSTMENT", amount: diff, reason: `price_changed: ${input.reason}`, occurredAt: now });
+  const slots = booking.items.flatMap((i) => i.units);
+  const shares = splitProportionally(sale, slots.map((x) => x.salePrice));
+  const shareOf = new Map(slots.map((x, k) => [x.id, shares[k]!]));
+  for (const x of slots) {
+    if (x.salePrice !== shareOf.get(x.id)) await tx.bookingItemUnit.update({ where: { id: x.id }, data: { salePrice: shareOf.get(x.id)! } });
+  }
+  for (const item of booking.items) {
+    const sum = item.units.reduce((acc, x) => acc + shareOf.get(x.id)!, 0);
+    if (sum !== item.saleAmount) await tx.bookingItem.update({ where: { id: item.id }, data: { saleAmount: sum } });
+  }
+  const snapshot = (booking.pricingSnapshot ?? {}) as Record<string, unknown>;
+  const totalDue = sale + (booking.deliveryAmount ?? 0);
+  await tx.booking.update({
+    where: { id: booking.id },
+    data: {
+      saleAmount: sale,
+      totalDue,
+      pricingSnapshot: { ...snapshot, saleAmount: sale, totalDue, manual: { saleAmount: sale, reason: input.reason, at: now.toISOString() } } as unknown as Prisma.InputJsonValue,
+    },
+  });
+  await refreshMoneyStatus(tx, booking.id);
+  await audit(tx, actor, "booking.change_prices", { type: "Booking", id: booking.id }, {
+    from: { saleAmount: booking.saleAmount }, to: { saleAmount: sale }, reason: input.reason,
+  });
+  await notifyCustomer(tx, {
+    customerId: booking.customerId, bookingId: booking.id, template: Template.BOOKING_PRICES_CHANGED, eventKey: randomUUID(),
+    payload: { number: booking.number, saleAmount: sale },
+  });
+  return { changed: true, saleAmount: sale, rentAmount: 0, depositAmount: 0, prepaymentAmount: 0, totalDue, rentDiff: diff };
+}
+
 export const changeItemsInput = z.object({
   bookingId: z.uuid(),
   items: bookingLinesSchema,
@@ -332,6 +386,7 @@ export async function changeBookingItems(actor: Actor, raw: z.input<typeof chang
       where: { id: input.bookingId },
       include: { items: { where: { isActive: true }, include: { units: { where: { isActive: true } } } } },
     });
+    if (booking.kind === "SALE") throw new DomainError("INVALID_TRANSITION", "The items of a purchase cannot be changed; cancel it and order again");
     if (!PRE_HANDOVER.includes(booking.status)) {
       throw new DomainError("INVALID_TRANSITION", `Items cannot be changed in status ${booking.status}`);
     }

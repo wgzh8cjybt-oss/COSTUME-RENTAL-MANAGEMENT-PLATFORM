@@ -596,6 +596,7 @@ async function showStats(actor: Actor, ui: Ui) {
     lines.push(
       "",
       `Нараховано оренди за місяць: ${formatUAH(s.money.rentRevenueMonth)}`,
+      `Продажі за місяць: ${formatUAH(s.money.saleRevenueMonth)}`,
       `Отримано оплат за місяць: ${formatUAH(s.money.paymentsMonth)}`,
       `Застави на руках зараз: ${formatUAH(s.money.depositsHeldNow)} (не дохід)`,
       `Утримано застав за місяць: ${formatUAH(s.money.depositsWithheldMonth)}`,

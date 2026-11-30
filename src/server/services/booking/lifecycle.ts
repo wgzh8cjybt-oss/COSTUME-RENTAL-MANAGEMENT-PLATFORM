@@ -48,6 +48,7 @@ async function recordStatus(
 /** Overdue penalty per settings, charged once when the costume is handed back late. */
 async function applyOverduePenalty(tx: Tx, loaded: Loaded, handbackAt: Date, actor: Actor) {
   const { booking, slots } = loaded;
+  if (!booking.returnDeadline) return null; // a purchase never comes back (D-066)
   const lateDays = lateDaysBetween(booking.returnDeadline, handbackAt);
   if (lateDays <= 0) return null;
   const already = await tx.ledgerEntry.findFirst({
@@ -86,7 +87,7 @@ async function reserveUnitsForPreparation(tx: Tx, loaded: Loaded, actor: Actor) 
   }
 }
 
-async function setUnits(tx: Tx, loaded: Loaded, to: "RENTED" | "AWAITING_INSPECTION", actor: Actor) {
+async function setUnits(tx: Tx, loaded: Loaded, to: "RENTED" | "AWAITING_INSPECTION" | "SOLD", actor: Actor) {
   for (const unitId of loaded.unitIds) {
     await setUnitState(tx, unitId, to, actor, { reason: `booking:${loaded.booking.number}` });
   }
@@ -128,7 +129,8 @@ export async function transitionInTx(
   const loaded = await loadForTransition(tx, input.bookingId);
   const { booking } = loaded;
   const to = input.to as BookingStatus;
-  assertTransition(booking.status, to, booking.deliveryMethod);
+  assertTransition(booking.status, to, booking.deliveryMethod, booking.kind);
+  const sale = booking.kind === "SALE";
   const data: Record<string, unknown> = { status: to };
   let template: TemplateKey | null = null;
   let penalty: Awaited<ReturnType<typeof applyOverduePenalty>> = null;
@@ -143,7 +145,8 @@ export async function transitionInTx(
     case "SHIPPED_TO_CUSTOMER": {
       const outbound = loaded.booking.delivery?.waybills.find((w) => w.direction === "OUTBOUND");
       if (!outbound) throw new DomainError("WAYBILL_REQUIRED", "Add the outbound waybill (TTN) first");
-      await setUnits(tx, loaded, "RENTED", actor);
+      // A sold unit stays set aside (RESERVED) on the way; it becomes SOLD when the purchase is completed.
+      if (!sale) await setUnits(tx, loaded, "RENTED", actor);
       await tx.delivery.update({ where: { bookingId: booking.id }, data: { status: "SHIPPED", shippedAt: input.at } });
       template = Template.SHIPPED;
       break;
@@ -181,6 +184,20 @@ export async function transitionInTx(
       break;
     }
     case "COMPLETED": {
+      if (sale) {
+        // Purchase handed over (pickup) or delivered (Nova Poshta): the units leave the stock for good (D-066).
+        await setUnits(tx, loaded, "SOLD", actor);
+        await tx.delivery.update({
+          where: { bookingId: booking.id },
+          data: booking.deliveryMethod === "PICKUP"
+            ? { status: "HANDED_OVER", handedOverAt: input.at }
+            : { status: "DELIVERED", deliveredAt: input.at },
+        });
+        data.handedOverAt = input.at;
+        data.completedAt = input.at;
+        template = Template.SALE_COMPLETED;
+        break;
+      }
       const inspected = await tx.returnInspection.count({ where: { bookingId: booking.id, unitId: { in: loaded.unitIds } } });
       if (inspected < loaded.unitIds.length) {
         throw new DomainError("INSPECTION_INCOMPLETE", "Not all units are inspected", { inspected, total: loaded.unitIds.length });
@@ -232,7 +249,7 @@ export async function cancelBooking(actor: Actor, raw: z.input<typeof cancelInpu
 
 async function cancelInTx(tx: Tx, actor: Actor, loaded: Loaded, reason: string, now: Date, template: TemplateKey) {
   const { booking } = loaded;
-  assertTransition(booking.status, "CANCELLED", booking.deliveryMethod);
+  assertTransition(booking.status, "CANCELLED", booking.deliveryMethod, booking.kind);
   const slotIds = loaded.slots.map((s) => s.id);
   await releaseAllocations(tx, { bookingItemUnitId: { in: slotIds } }, `booking_cancelled:${reason}`, now);
   for (const unitId of loaded.unitIds) {
@@ -260,7 +277,7 @@ async function cancelInTx(tx: Tx, actor: Actor, loaded: Loaded, reason: string, 
   await notifyStatus(tx, loaded, template, historyId);
   await notifyStaff(tx, {
     bookingId: booking.id, template: Template.ADMIN_BOOKING_CANCELLED, eventKey: historyId,
-    payload: { number: booking.number, reason },
+    payload: { number: booking.number, reason, kind: booking.kind },
   });
   return { status: "CANCELLED" as const, refundDue: balances.netPaid };
 }
@@ -302,7 +319,7 @@ export async function markOverdueBookings(opts: { now?: Date } = {}): Promise<st
   for (const { id } of due) {
     const done = await withTransaction(async (tx) => {
       const b = await tx.booking.findUniqueOrThrow({ where: { id }, select: { status: true, returnDeadline: true } });
-      if (b.returnDeadline >= now || !["DELIVERED_TO_CUSTOMER", "RENTAL_ACTIVE", "RETURN_EXPECTED"].includes(b.status)) {
+      if (!b.returnDeadline || b.returnDeadline >= now || !["DELIVERED_TO_CUSTOMER", "RENTAL_ACTIVE", "RETURN_EXPECTED"].includes(b.status)) {
         return false;
       }
       await transitionInTx(tx, SYSTEM_ACTOR, { bookingId: id, to: "OVERDUE", reason: "deadline_passed", at: now });

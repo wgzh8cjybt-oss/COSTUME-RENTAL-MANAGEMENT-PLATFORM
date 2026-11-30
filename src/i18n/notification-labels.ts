@@ -1,6 +1,6 @@
 import type { Locale } from "./dictionaries";
 
-/** Human labels of customer notifications (history in «Мої оренди» and in the panel). */
+/** Human labels of customer notifications (history in «Мої замовлення» and in the panel). */
 const LABELS: Record<string, { uk: string; ru: string }> = {
   "booking.confirmed": { uk: "Бронювання підтверджено", ru: "Бронирование подтверждено" },
   "booking.cancelled": { uk: "Бронювання скасовано", ru: "Бронирование отменено" },
@@ -20,6 +20,9 @@ const LABELS: Record<string, { uk: string; ru: string }> = {
   "booking.overdue": { uk: "Прострочення повернення", ru: "Просрочка возврата" },
   "pickup.details_changed": { uk: "Змінено адресу видачі", ru: "Изменён адрес выдачи" },
   "support.reply": { uk: "Відповідь менеджера", ru: "Ответ менеджера" },
+  // Purchases (D-066).
+  "sale.confirmed": { uk: "Замовлення на купівлю оформлено", ru: "Заказ на покупку оформлен" },
+  "sale.completed": { uk: "Покупку отримано", ru: "Покупка получена" },
 };
 
 export function notificationLabel(key: string, locale: Locale): string {

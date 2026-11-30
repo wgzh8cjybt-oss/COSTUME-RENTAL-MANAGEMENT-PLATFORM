@@ -8,6 +8,10 @@ import type { Tx } from "@/server/db/tx";
  */
 export const Template = {
   BOOKING_CONFIRMED: "booking.confirmed",
+  /** A purchase order was created (D-066). */
+  SALE_CONFIRMED: "sale.confirmed",
+  /** The purchase was handed over / delivered (D-066). */
+  SALE_COMPLETED: "sale.completed",
   BOOKING_CANCELLED: "booking.cancelled",
   BOOKING_DATES_CHANGED: "booking.dates_changed",
   BOOKING_ITEMS_CHANGED: "booking.items_changed",
@@ -28,6 +32,8 @@ export const Template = {
   SUPPORT_REPLY: "support.reply",
   ADMIN_SUPPORT_MESSAGE: "admin.support_message",
   ADMIN_NEW_BOOKING: "admin.new_booking",
+  /** A new purchase order (D-066). */
+  ADMIN_NEW_SALE: "admin.new_sale",
   ADMIN_UNIT_CONFLICT: "admin.unit_conflict",
   ADMIN_BOOKING_CANCELLED: "admin.booking_cancelled",
   /** A card payment came in through the acquiring (D-064). */

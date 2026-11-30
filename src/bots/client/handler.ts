@@ -75,9 +75,12 @@ async function rentals(tx: Tx, chatId: number, customer: Customer): Promise<Outg
   });
   if (bookings.length === 0) return { kind: "message", chatId, text: await botText(tx, "rentalsEmpty", locale), replyMarkup: await mainMenu(tx, locale) };
   const lines = bookings.map((b) => {
-    const period = b.pickupAt && b.returnAt
-      ? `${formatDateTime(b.pickupAt)} – ${formatDateTime(b.returnAt)}`
-      : `${formatDate(dbDateToLocal(b.startDate))} – ${formatDate(dbDateToLocal(b.endDate))}`;
+    // A purchase (D-066): when it is handed over instead of a rental period.
+    const period = b.kind === "SALE"
+      ? `🛍 ${b.pickupAt ? formatDateTime(b.pickupAt) : formatDate(dbDateToLocal(b.startDate))}`
+      : b.pickupAt && b.returnAt
+        ? `${formatDateTime(b.pickupAt)} – ${formatDateTime(b.returnAt)}`
+        : `${formatDate(dbDateToLocal(b.startDate))} – ${formatDate(dbDateToLocal(b.endDate))}`;
     const status = translate(locale, `status.${b.status}` as MessageKey);
     const payment = translate(locale, `payment.${b.paymentStatus}` as MessageKey);
     return `<b>${escapeHtml(b.number)}</b> · ${period}\n${status} · ${payment}`;

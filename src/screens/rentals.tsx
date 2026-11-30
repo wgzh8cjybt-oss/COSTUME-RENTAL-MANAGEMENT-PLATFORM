@@ -9,13 +9,13 @@ import { formatDate, formatDateTime, formatMoney, pick } from "@/client/format";
 import { confirmDialog, haptic, openExternal } from "@/client/telegram";
 import type { MessageKey } from "@/i18n/dictionaries";
 import { hoursList, notificationLabel } from "@/i18n/notification-labels";
-import { Button, Card, Chip, EmptyState, ErrorState, Notice, Row, Screen, Section, Skeleton } from "@/ui/kit";
+import { Button, Card, Chip, EmptyState, ErrorState, Notice, Row, Screen, Section, Skeleton, cx } from "@/ui/kit";
 import { BookingStatusBadge, DepositBadge, PaymentBadge } from "@/ui/status";
 
 type Item = { quantity: number; product: { name: unknown; slug: string }; variant: { sizeLabel: string } };
 type BookingListItem = {
-  id: string; number: string; status: string; paymentStatus: string; depositStatus: string; deliveryMethod: string;
-  startDate: string; endDate: string; pickupAt: string | null; returnAt: string | null; totalDue: number; items: Item[];
+  id: string; number: string; kind: "RENTAL" | "SALE"; status: string; paymentStatus: string; depositStatus: string; deliveryMethod: string;
+  startDate: string; endDate: string; pickupAt: string | null; returnAt: string | null; totalDue: number; saleAmount: number; items: Item[];
 };
 type BookingDetail = BookingListItem & {
   billableDays: number; rentAmount: number; discountAmount: number; feesAmount: number; deliveryAmount: number | null; depositAmount: number;
@@ -39,6 +39,20 @@ function useNeedsTelegram() {
 
 function period(b: BookingListItem) {
   return b.pickupAt && b.returnAt ? `${formatDateTime(b.pickupAt)} – ${formatDateTime(b.returnAt)}` : `${formatDate(b.startDate)} – ${formatDate(b.endDate)}`;
+}
+
+/** A purchase (D-066): when it is handed over — the pickup time or the day the parcel arrives. */
+function handover(b: BookingListItem) {
+  return b.pickupAt ? formatDateTime(b.pickupAt) : formatDate(b.startDate);
+}
+
+function KindLabel({ kind }: { kind: "RENTAL" | "SALE" }) {
+  const { t } = useApp();
+  return (
+    <span className={cx("rounded-full px-2 py-0.5 text-[11px] font-semibold", kind === "SALE" ? "bg-ok/15 text-ok" : "bg-accent-soft text-accent")}>
+      {t(kind === "SALE" ? "rental.kindSale" : "rental.kindRental")}
+    </span>
+  );
 }
 
 export function RentalsScreen() {
@@ -68,11 +82,11 @@ export function RentalsScreen() {
               <li key={b.id}>
                 <Link href={`/rentals/${b.id}`} className="block rounded-3xl bg-section p-4 active:scale-[0.99]">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold">{b.number}</span>
+                    <span className="flex items-center gap-2 font-bold">{b.number} <KindLabel kind={b.kind} /></span>
                     <BookingStatusBadge status={b.status} />
                   </div>
                   <p className="mt-1 truncate text-sm">{b.items.map((i) => pick(i.product.name, locale)).join(", ")}</p>
-                  <p className="mt-1 text-sm text-hint">{period(b)}</p>
+                  <p className="mt-1 text-sm text-hint">{b.kind === "SALE" ? `${t("rental.handover")}: ${handover(b)}` : period(b)}</p>
                   <div className="mt-2 flex items-center justify-between">
                     <PaymentBadge status={b.paymentStatus} />
                     <span className="font-semibold tabular-nums">{formatMoney(b.totalDue)}</span>
@@ -97,13 +111,14 @@ export function RentalScreen({ id }: { id: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const needsTelegram = useNeedsTelegram();
 
+  const sale = b?.kind === "SALE";
   const cancel = async () => {
-    if (!(await confirmDialog(t("rental.cancelConfirm")))) return;
+    if (!(await confirmDialog(t(sale ? "rental.cancelOrderConfirm" : "rental.cancelConfirm")))) return;
     setCancelling(true);
     try {
       await api.post(`/api/me/bookings/${id}/cancel`, { reason: t("rental.cancelReason") });
       haptic("success");
-      setNotice(t("rental.cancelled"));
+      setNotice(t(sale ? "rental.orderCancelled" : "rental.cancelled"));
       load();
     } catch (e) {
       haptic("error");
@@ -125,9 +140,10 @@ export function RentalScreen({ id }: { id: string }) {
           {notice && <Notice>{notice}</Notice>}
           <Card className="space-y-2">
             <div className="flex flex-wrap gap-2">
+              <KindLabel kind={b.kind} />
               <BookingStatusBadge status={b.status} />
               <PaymentBadge status={b.paymentStatus} />
-              <DepositBadge status={b.depositStatus} />
+              {!sale && <DepositBadge status={b.depositStatus} />}
             </div>
             {b.holdExpiresAt && b.paymentStatus === "UNPAID" && (
               <Notice tone="warn">{t("success.hold")} {formatDateTime(b.holdExpiresAt)} — {t("success.holdText")}</Notice>
@@ -142,10 +158,16 @@ export function RentalScreen({ id }: { id: string }) {
             </Card>
           </Section>
 
-          <Section title={t("rental.dates")}>
+          <Section title={t(sale ? "rental.handover" : "rental.dates")}>
             <Card>
-              <p>{period(b)}</p>
-              <p className="text-sm text-hint">{b.billableDays} {t("common.days")}</p>
+              {sale ? (
+                <p>{handover(b)}</p>
+              ) : (
+                <>
+                  <p>{period(b)}</p>
+                  <p className="text-sm text-hint">{b.billableDays} {t("common.days")}</p>
+                </>
+              )}
             </Card>
           </Section>
 
@@ -170,10 +192,14 @@ export function RentalScreen({ id }: { id: string }) {
 
           <Section title={t("rental.money")}>
             <Card>
-              <Row label={t("cart.rent")} value={formatMoney(b.rentAmount)} />
+              {sale ? (
+                <Row label={t("cart.purchase")} value={formatMoney(b.saleAmount)} />
+              ) : (
+                <Row label={t("cart.rent")} value={formatMoney(b.rentAmount)} />
+              )}
               {b.feesAmount > 0 && <Row label={t("cart.fees")} value={formatMoney(b.feesAmount)} />}
               <Row label={t("cart.delivery")} value={b.deliveryAmount === null ? t("cart.deliveryTariff") : b.deliveryMethod === "PICKUP" ? t("cart.deliveryPickup") : formatMoney(b.deliveryAmount)} />
-              <Row label={t("common.deposit")} value={formatMoney(b.depositAmount)} />
+              {!sale && <Row label={t("common.deposit")} value={formatMoney(b.depositAmount)} />}
               {b.prepaymentAmount > 0 && <Row label={t("rental.prepayment")} value={formatMoney(b.prepaymentAmount)} />}
               <div className="my-2 border-t border-line" />
               <Row label={t("common.total")} value={formatMoney(b.totalDue)} strong />
@@ -182,7 +208,7 @@ export function RentalScreen({ id }: { id: string }) {
 
           {b.cardPayment && <CardPayment bookingId={b.id} due={b.cardPayment} />}
 
-          {BEFORE_RETURN.includes(b.status) && (
+          {!sale && BEFORE_RETURN.includes(b.status) && (
             <Section title={t("rental.reminders")}>
               <Card className="space-y-1">
                 {b.returnDeadline && <Row label={t("rental.returnBy")} value={formatDateTime(b.returnDeadline)} strong />}
@@ -218,7 +244,7 @@ export function RentalScreen({ id }: { id: string }) {
           </Section>
 
           {b.canCancel ? (
-            <Button variant="danger" block onClick={cancel} loading={cancelling}>{t("rental.cancel")}</Button>
+            <Button variant="danger" block onClick={cancel} loading={cancelling}>{t(sale ? "rental.cancelOrder" : "rental.cancel")}</Button>
           ) : (
             BEFORE_RETURN.includes(b.status) && <Notice>{t("rental.cancelHint")}</Notice>
           )}
