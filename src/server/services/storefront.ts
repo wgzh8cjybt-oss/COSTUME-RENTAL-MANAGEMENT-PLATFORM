@@ -9,14 +9,19 @@ import { dailyFreeUnits } from "./availability";
 import { getCustomerPhotos } from "./media";
 import { pickupSlots, scheduleConfigured } from "./pickup-schedule";
 import { getSettings, requireBookingRules } from "./settings";
+import { getStorage } from "@/server/integrations/storage";
 import { getTexts, PUBLIC_TEXT_KEYS } from "./texts";
 import { PRE_HANDOVER } from "./booking/status";
 
 /** Customer-facing read models for the Mini App (stage 3). Only published data, no internals. */
 
-/** Public URL of a stored object; null until S3 public delivery is configured (stage 5/6B). */
+/**
+ * Public URL of a stored photo: a public bucket / CDN (MEDIA_PUBLIC_BASE_URL) if configured, otherwise the
+ * app's own /api/media route (private Railway bucket, D-059); null while no storage is connected.
+ */
 export function mediaUrl(storageKey: string): string | null {
-  const base = process.env.MEDIA_PUBLIC_BASE_URL;
+  const appBase = process.env.APP_BASE_URL;
+  const base = process.env.MEDIA_PUBLIC_BASE_URL || (getStorage() && appBase ? `${appBase.replace(/\/$/, "")}/api/media` : null);
   return base ? `${base.replace(/\/$/, "")}/${storageKey.split("/").map(encodeURIComponent).join("/")}` : null;
 }
 
