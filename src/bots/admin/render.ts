@@ -3,6 +3,7 @@ import type { Actor } from "@/server/auth/actor";
 import type { Db } from "@/server/db/tx";
 import { escapeHtml, type ReplyMarkup } from "@/server/integrations/telegram/bot-api";
 import { getAdminBooking } from "@/server/services/admin-queries";
+import { formatUAH } from "@/lib/money";
 import { cardButtons, renderCard } from "./card";
 
 export function staffActor(s: Pick<StaffUser, "id" | "role" | "permissions">): Actor {
@@ -26,6 +27,17 @@ export async function renderAdminNotification(
       const data = await getAdminBooking(actor, n.bookingId);
       if (!data) return null;
       return { text: `🆕 <b>Нове бронювання</b>\n\n${renderCard(data)}`, replyMarkup: cardButtons(data, actor) };
+    }
+    case "admin.online_payment": {
+      const amount = typeof p.amount === "number" ? formatUAH(p.amount) : "";
+      const split = typeof p.depositPart === "number" && p.depositPart > 0
+        ? ` (оренда ${formatUAH(Number(p.rentPart ?? 0))}, у заставу ${formatUAH(p.depositPart)})`
+        : "";
+      const what = p.purpose === "PREPAYMENT" ? "завдаток" : "оплата";
+      return {
+        text: `💳 <b>Оплата карткою</b> за <b>${str(p.number)}</b>: ${amount} — ${what}${split}.\nЗаписано в облік автоматично.`,
+        replyMarkup: n.bookingId ? openButton(n.bookingId) : undefined,
+      };
     }
     case "admin.booking_cancelled":
       return { text: `❌ Бронювання <b>${str(p.number)}</b> скасовано.\nПричина: ${str(p.reason) || "—"}`, replyMarkup: n.bookingId ? openButton(n.bookingId) : undefined };

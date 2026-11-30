@@ -573,10 +573,26 @@ export function ProfileCard({ me, onLogout }: { me: Me; onLogout: () => void }) 
 }
 
 export function BusinessSettings() {
-  const query = useFetch<{ settings: Settings }>("/api/admin/settings");
+  const query = useFetch<{ settings: Settings; integrations?: { cardPayments: boolean } }>("/api/admin/settings");
   if (query.error) return <ErrorState onRetry={query.reload} />;
   if (!query.data) return <Skeleton className="h-64" />;
-  return <SettingsForm key={JSON.stringify(query.data.settings)} initial={query.data.settings} reload={query.reload} />;
+  return (
+    <>
+      <Section title="Оплата карткою (monobank)">
+        <Card>
+          {query.data.integrations?.cardPayments ? (
+            <p className="text-[15px]">✅ Підключено: клієнти бачать «Сплатити карткою» у своїх бронюваннях, оплати записуються в облік автоматично.</p>
+          ) : (
+            <p className="text-[15px] text-hint">
+              Очікує налаштування: додайте токен monobank (web.monobank.ua → Еквайринг) у Railway → Variables → MONOBANK_TOKEN.
+              До того клієнти платять як зараз, а ви відмічаєте оплату вручну.
+            </p>
+          )}
+        </Card>
+      </Section>
+      <SettingsForm key={JSON.stringify(query.data.settings)} initial={query.data.settings} reload={query.reload} />
+    </>
+  );
 }
 
 function SettingsForm({ initial: s, reload }: { initial: Settings; reload: () => void }) {

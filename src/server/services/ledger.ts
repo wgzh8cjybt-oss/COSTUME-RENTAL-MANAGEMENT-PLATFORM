@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
-import type { DepositStatus, LedgerEntryType, PaymentStatus } from "@/generated/prisma/enums";
+import type { DepositStatus, LedgerEntryType, MoneyMethod, PaymentStatus } from "@/generated/prisma/enums";
 import { withTransaction, type Tx } from "@/server/db/tx";
 import { getPrisma } from "@/server/db/client";
 import { actorId, type Actor } from "@/server/auth/actor";
@@ -234,34 +234,58 @@ export async function recordPrepayment(actor: Actor, raw: z.input<typeof recordP
   const input = parseInput(recordPaymentInput, raw);
   await authorize(actor, Permission.PAYMENTS_RECORD, "ledger.prepayment");
   const key = input.idempotencyKey ?? randomUUID();
-  const keys = { rent: `${key}:rent`, dep: `${key}:dep` };
   return withTransaction(async (tx) => {
     const booking = await lockBooking(tx, input.bookingId);
-    const existing = await tx.ledgerEntry.findMany({ where: { idempotencyKey: { in: [keys.rent, keys.dep] } } });
-    if (existing.length > 0) {
-      if (existing.some((e) => e.bookingId !== booking.id)) throw new DomainError("CONFLICT", "Idempotency key reused");
-      const balances = await refreshMoneyStatus(tx, booking.id);
-      const part = (k: string) => existing.find((e) => e.idempotencyKey === k)?.amount ?? 0;
-      return { balances, replayed: true, rentPart: part(keys.rent), depositPart: part(keys.dep) };
-    }
+    const replay = await findOrderPayment(tx, booking.id, key);
+    if (replay) return { balances: await refreshMoneyStatus(tx, booking.id), replayed: true, rentPart: replay.rentPart, depositPart: replay.depositPart };
     assertNotCancelled(booking);
-    const before = computeBalances(
-      await tx.ledgerEntry.findMany({ where: { bookingId: booking.id }, select: { id: true, type: true, amount: true, reversesEntryId: true } }),
-    );
-    const rentPart = Math.min(input.amount, Math.max(0, before.charged - before.netPaid));
-    const depositPart = input.amount - rentPart;
-    const common = { bookingId: booking.id, method: input.method, reason: "prepayment", comment: input.comment ?? "Завдаток", occurredAt: input.occurredAt ?? new Date() };
-    const ids: string[] = [];
-    if (rentPart > 0) ids.push((await postEntry(tx, actor, { ...common, type: "PAYMENT", amount: rentPart, idempotencyKey: keys.rent })).id);
-    if (depositPart > 0) ids.push((await postEntry(tx, actor, { ...common, type: "DEPOSIT_RECEIVED", amount: depositPart, idempotencyKey: keys.dep })).id);
+    const posted = await postOrderPayment(tx, actor, booking, {
+      amount: input.amount, method: input.method, key, reason: "prepayment", comment: input.comment ?? "Завдаток", occurredAt: input.occurredAt,
+    });
     const balances = await refreshMoneyStatus(tx, booking.id);
-    await audit(tx, actor, "ledger.prepayment", { type: "Booking", id: booking.id }, { amount: input.amount, rentPart, depositPart, entryIds: ids });
+    await audit(tx, actor, "ledger.prepayment", { type: "Booking", id: booking.id }, { amount: input.amount, ...posted });
     await notifyCustomer(tx, {
       customerId: booking.customerId, bookingId: booking.id, template: Template.PAYMENT_CONFIRMED,
-      eventKey: ids[0]!, payload: { number: booking.number, amount: input.amount },
+      eventKey: posted.entryIds[0]!, payload: { number: booking.number, amount: input.amount },
     });
-    return { balances, replayed: false, rentPart, depositPart };
+    return { balances, replayed: false, rentPart: posted.rentPart, depositPart: posted.depositPart };
   });
+}
+
+const orderPaymentKeys = (key: string) => ({ rent: `${key}:rent`, dep: `${key}:dep` });
+
+/** An order payment already posted under this key (idempotent replay), or null. */
+export async function findOrderPayment(tx: Tx, bookingId: string, key: string) {
+  const keys = orderPaymentKeys(key);
+  const existing = await tx.ledgerEntry.findMany({ where: { idempotencyKey: { in: [keys.rent, keys.dep] } } });
+  if (existing.length === 0) return null;
+  if (existing.some((e) => e.bookingId !== bookingId)) throw new DomainError("CONFLICT", "Idempotency key reused");
+  const part = (k: string) => existing.find((e) => e.idempotencyKey === k)?.amount ?? 0;
+  return { rentPart: part(keys.rent), depositPart: part(keys.dep), entryIds: existing.map((e) => e.id) };
+}
+
+/**
+ * Money received for an order (D-063, D-064): first the unpaid rent and charges (PAYMENT), the rest
+ * towards the deposit (DEPOSIT_RECEIVED — a liability, not revenue). Call under the booking lock;
+ * the caller refreshes statuses, audits and notifies.
+ */
+export async function postOrderPayment(
+  tx: Tx,
+  actor: Actor,
+  booking: LockedBooking,
+  p: { amount: number; method: MoneyMethod; key: string; reason: string; comment?: string; occurredAt?: Date },
+) {
+  const keys = orderPaymentKeys(p.key);
+  const before = computeBalances(
+    await tx.ledgerEntry.findMany({ where: { bookingId: booking.id }, select: { id: true, type: true, amount: true, reversesEntryId: true } }),
+  );
+  const rentPart = Math.min(p.amount, Math.max(0, before.charged - before.netPaid));
+  const depositPart = p.amount - rentPart;
+  const common = { bookingId: booking.id, method: p.method, reason: p.reason, comment: p.comment ?? null, occurredAt: p.occurredAt ?? new Date() };
+  const entryIds: string[] = [];
+  if (rentPart > 0) entryIds.push((await postEntry(tx, actor, { ...common, type: "PAYMENT", amount: rentPart, idempotencyKey: keys.rent })).id);
+  if (depositPart > 0) entryIds.push((await postEntry(tx, actor, { ...common, type: "DEPOSIT_RECEIVED", amount: depositPart, idempotencyKey: keys.dep })).id);
+  return { rentPart, depositPart, entryIds };
 }
 
 /** What is still to be received of the order's «завдаток» (D-063): payments and deposit both count. */

@@ -6,7 +6,7 @@ import { api, ApiError } from "@/client/api";
 import { useFetch } from "@/client/use-fetch";
 import { useApp } from "@/client/app-context";
 import { formatDate, formatDateTime, formatMoney, pick } from "@/client/format";
-import { confirmDialog, haptic } from "@/client/telegram";
+import { confirmDialog, haptic, openExternal } from "@/client/telegram";
 import type { MessageKey } from "@/i18n/dictionaries";
 import { hoursList, notificationLabel } from "@/i18n/notification-labels";
 import { Button, Card, Chip, EmptyState, ErrorState, Notice, Row, Screen, Section, Skeleton } from "@/ui/kit";
@@ -21,6 +21,8 @@ type BookingDetail = BookingListItem & {
   billableDays: number; rentAmount: number; discountAmount: number; feesAmount: number; deliveryAmount: number | null; depositAmount: number;
   prepaymentAmount: number;
   holdExpiresAt: string | null; returnDeadline: string | null; cancelReason: string | null; canCancel: boolean;
+  /** Card payment possible now (monobank, D-064): the «завдаток» due or the rest of the order. */
+  cardPayment: { purpose: "PREPAYMENT" | "BALANCE"; amount: number } | null;
   delivery: { method: string; recipientName: string | null; city: string | null; warehouse: string | null; pickupAddress: string | null; pickupInstructions: string | null; waybills: Array<{ direction: string; number: string; trackingStatus: string | null }> } | null;
   statusHistory: Array<{ toStatus: string; createdAt: string }>;
   notifications: Array<{ templateKey: string; status: string; createdAt: string; sentAt: string | null }>;
@@ -178,6 +180,8 @@ export function RentalScreen({ id }: { id: string }) {
             </Card>
           </Section>
 
+          {b.cardPayment && <CardPayment bookingId={b.id} due={b.cardPayment} />}
+
           {BEFORE_RETURN.includes(b.status) && (
             <Section title={t("rental.reminders")}>
               <Card className="space-y-1">
@@ -221,5 +225,37 @@ export function RentalScreen({ id }: { id: string }) {
         </div>
       )}
     </Screen>
+  );
+}
+
+/** «Сплатити карткою» (D-064): the server makes a monobank invoice for what is due now and returns its page. */
+function CardPayment({ bookingId, due }: { bookingId: string; due: { purpose: "PREPAYMENT" | "BALANCE"; amount: number } }) {
+  const { t } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const pay = async () => {
+    setBusy(true);
+    setError(false);
+    try {
+      const res = await api.post<{ pageUrl: string }>(`/api/me/bookings/${bookingId}/pay`, {});
+      haptic("light");
+      openExternal(res.pageUrl);
+    } catch {
+      haptic("error");
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Section>
+      <Card className="space-y-2">
+        <Button block loading={busy} onClick={pay}>
+          {due.purpose === "PREPAYMENT" ? t("rental.payPrepayment") : t("rental.payRest")} — {formatMoney(due.amount)}
+        </Button>
+        <p className="text-xs text-hint">{t("rental.payNote")}</p>
+        {error && <Notice tone="danger">{t("rental.payError")}</Notice>}
+      </Card>
+    </Section>
   );
 }

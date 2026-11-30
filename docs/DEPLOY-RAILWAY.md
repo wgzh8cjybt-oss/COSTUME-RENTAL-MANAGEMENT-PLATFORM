@@ -18,6 +18,7 @@
 | `TELEGRAM_ADMIN_BOT_TOKEN` | токен админ-бота из @BotFather |
 | `OWNER_TELEGRAM_ID` | ваш числовой Telegram ID (бот @userinfobot) |
 | `PORT` | `3000` |
+| `MONOBANK_TOKEN` | по желанию — токен эквайринга monobank (web.monobank.ua → Еквайринг → токен; для проверки — тестовый с api.monobank.ua). Пусто = оплата картой скрыта |
 
 4. **Settings → Networking → Generate Domain**, порт `3000`.
 5. **Deploy**.

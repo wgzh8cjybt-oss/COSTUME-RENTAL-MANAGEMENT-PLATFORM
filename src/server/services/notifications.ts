@@ -30,6 +30,8 @@ export const Template = {
   ADMIN_NEW_BOOKING: "admin.new_booking",
   ADMIN_UNIT_CONFLICT: "admin.unit_conflict",
   ADMIN_BOOKING_CANCELLED: "admin.booking_cancelled",
+  /** A card payment came in through the acquiring (D-064). */
+  ADMIN_ONLINE_PAYMENT: "admin.online_payment",
   /** Client bot added to / promoted in / removed from a Telegram group (stage 6C). */
   ADMIN_GROUP_STATUS: "admin.group_status",
   /** Broadcast message; text and buttons come from the Broadcast row (stage 6C). */

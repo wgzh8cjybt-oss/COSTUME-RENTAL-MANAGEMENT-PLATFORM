@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 import { enqueueReturnReminders, expireUnpaidHolds, markOverdueBookings } from "@/server/services/booking";
+import { reconcileCardPayments } from "@/server/services/payments";
 import { adminBotApi, clientBotApi } from "@/server/integrations/telegram/bot-api";
 import { sendAdminNotifications, sendClientNotifications } from "./notification-sender";
 import { claimJobs, completeJob, failJob, jobHandlers } from "./queue";
@@ -24,6 +25,10 @@ async function slowTick() {
   const expired = await expireUnpaidHolds();
   const overdue = await markOverdueBookings();
   const reminders = await enqueueReturnReminders();
+  const cardPayments = await reconcileCardPayments().catch((error: unknown) => {
+    console.error(JSON.stringify({ worker: "card-payments", error: error instanceof Error ? error.message : String(error) }));
+    return 0;
+  });
   const jobs = await claimJobs(WORKER_ID, 20);
   for (const job of jobs) {
     const handler = jobHandlers.get(job.type);
@@ -38,8 +43,8 @@ async function slowTick() {
       await failJob(job, error instanceof Error ? error.message : String(error));
     }
   }
-  if (expired.length || overdue.length || reminders || jobs.length) {
-    log({ expired: expired.length, overdue: overdue.length, reminders, jobs: jobs.length });
+  if (expired.length || overdue.length || reminders || jobs.length || cardPayments) {
+    log({ expired: expired.length, overdue: overdue.length, reminders, jobs: jobs.length, cardPayments });
   }
 }
 

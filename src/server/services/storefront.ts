@@ -13,6 +13,7 @@ import { getStorage } from "@/server/integrations/storage";
 import { getTexts, PUBLIC_TEXT_KEYS } from "./texts";
 import { PRE_HANDOVER } from "./booking/status";
 import { parseQuantityTiers } from "./pricing";
+import { cardPaymentFor, cardPaymentsAvailable } from "./payments";
 
 /** Customer-facing read models for the Mini App (stage 3). Only published data, no internals. */
 
@@ -199,6 +200,8 @@ export async function getPublicSettings(locale: Locale = "uk") {
     timeZone: "Europe/Kyiv",
     rental: { dayMode: s.rental.dayMode, durationDiscounts: s.rental.durationDiscounts },
     prepayment: s.prepayment,
+    /** Card payment in the Mini App (monobank, D-064): only when the acquiring is connected. */
+    payments: { card: cardPaymentsAvailable() },
     reminders: s.notifications.returnReminderHours,
     pickup: {
       available: can("PICKUP") && scheduleConfigured(s.pickup),
@@ -270,7 +273,8 @@ export async function getMyBooking(customerId: string, bookingId: string) {
     },
   });
   if (!b) throw new DomainError("NOT_FOUND", "Booking not found");
-  return { ...serializeDates(b), canCancel: PRE_HANDOVER.includes(b.status) };
+  const cardPayment = await cardPaymentFor({ id: b.id, status: b.status, prepaymentAmount: b.prepaymentAmount, depositAmount: b.depositAmount });
+  return { ...serializeDates(b), canCancel: PRE_HANDOVER.includes(b.status), cardPayment };
 }
 
 /** Date window helper for the UI: today … today + N days (Kyiv). */

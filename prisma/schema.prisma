@@ -174,6 +174,16 @@ enum MoneyMethod {
   CASH
   CARD_TRANSFER
   OTHER
+  /// Paid by card online through the acquiring (monobank, D-064).
+  ONLINE_CARD
+}
+
+/// What an online payment is for (D-064).
+enum PaymentPurpose {
+  /// «Завдаток» still due when ordering (D-063).
+  PREPAYMENT
+  /// The rest of the order: unpaid rent and charges, then the deposit.
+  BALANCE
 }
 
 enum InspectionOutcome {
@@ -680,6 +690,7 @@ model Booking {
   @@unique([customerId, idempotencyKey])
   @@index([status])
   @@index([holdExpiresAt])
+  paymentIntents   PaymentIntent[]
 }
 
 model BookingItem {
@@ -1039,4 +1050,31 @@ model AuditLog {
 
   @@index([entityType, entityId])
   @@index([createdAt])
+}
+
+/// Online card payment of an order through the acquiring (monobank invoice), D-064. Rows are kept;
+/// the ledger gets the money once, when the provider reports `success` (webhook or reconciliation).
+model PaymentIntent {
+  id                 String         @id @default(uuid(7)) @db.Uuid
+  bookingId          String         @db.Uuid
+  booking            Booking        @relation(fields: [bookingId], references: [id])
+  provider           String         @default("MONOBANK")
+  /// Provider's invoice id (unique per provider).
+  invoiceId          String         @unique
+  pageUrl            String
+  purpose            PaymentPurpose
+  /// Kopecks.
+  amount             Int
+  /// Provider status: created / processing / hold / success / failure / reversed / expired.
+  status             String         @default("created")
+  failureReason      String?
+  /// Provider's modifiedDate of the last applied update: older webhooks are ignored.
+  providerModifiedAt DateTime?      @db.Timestamptz(3)
+  /// When the money was posted to the ledger (once).
+  recordedAt         DateTime?      @db.Timestamptz(3)
+  createdAt          DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime       @updatedAt @db.Timestamptz(3)
+
+  @@index([bookingId])
+  @@index([status, createdAt])
 }

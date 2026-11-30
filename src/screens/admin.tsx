@@ -176,7 +176,13 @@ function OrdersBody() {
   );
 }
 
+const CARD_STATUS: Record<string, string> = {
+  created: "очікує оплати", processing: "обробляється", hold: "заблоковано", success: "оплачено ✅",
+  failure: "не пройшла", reversed: "повернено", expired: "не оплачено", removed: "замінено новим рахунком",
+};
+
 type BookingCard = BookingRow & {
+  paymentIntents?: Array<{ amount: number; purpose: string; status: string; createdAt: string }>;
   depositStatus: string; contactPhone: string; billableDays: number; rentAmount: number; depositAmount: number; prepaymentAmount: number; comment: string | null;
   customer: { username: string | null; botBlockedAt: string | null };
   items: Array<{ quantity: number; depositAmount: number; product: { name: unknown; sku: string }; variant: { sizeLabel: string }; units: Array<{ unit: { inventoryNumber: string; state: string } }> }>;
@@ -272,6 +278,13 @@ function OrderSummary({ data }: { data: OrderData }) {
               <Row label="Застава на руках" value={formatMoney(balances.depositHeld)} />
             </>
           )}
+          {(b.paymentIntents ?? []).filter((i) => i.status !== "removed").map((i, k) => (
+            <Row
+              key={k}
+              label={`💳 Карткою, ${i.purpose === "PREPAYMENT" ? "завдаток" : "оплата"} · ${formatDateTime(i.createdAt)}`}
+              value={`${formatMoney(i.amount)} · ${CARD_STATUS[i.status] ?? i.status}`}
+            />
+          ))}
         </Card>
       </Section>
       {b.comment && <Notice>💬 {b.comment}</Notice>}

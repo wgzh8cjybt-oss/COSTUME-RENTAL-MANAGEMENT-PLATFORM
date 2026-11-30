@@ -87,6 +87,8 @@ export async function getAdminBooking(actor: Actor, bookingId: string) {
       },
       delivery: { include: { waybills: { where: { isActive: true } } } },
       inspections: { select: { unitId: true, outcome: true } },
+      // Card payments of the order (D-064), newest first.
+      paymentIntents: { orderBy: { createdAt: "desc" }, take: 10, select: { amount: true, purpose: true, status: true, createdAt: true, recordedAt: true } },
     },
   });
   if (!booking) return null;

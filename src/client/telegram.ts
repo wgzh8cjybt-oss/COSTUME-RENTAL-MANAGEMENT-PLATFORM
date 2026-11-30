@@ -10,6 +10,8 @@ export type TelegramWebApp = {
   BackButton?: { show(): void; hide(): void; onClick(cb: () => void): void; offClick(cb: () => void): void };
   HapticFeedback?: { impactOccurred(style: "light" | "medium" | "heavy"): void; notificationOccurred(type: "success" | "error" | "warning"): void };
   showConfirm?: (message: string, cb: (ok: boolean) => void) => void;
+  /** Opens a web page outside the Mini App (payment page etc.). */
+  openLink?: (url: string) => void;
   onEvent?: (event: string, cb: () => void) => void;
   offEvent?: (event: string, cb: () => void) => void;
 };
@@ -32,6 +34,13 @@ export function haptic(kind: "success" | "error" | "light") {
   if (!h) return;
   if (kind === "light") h.impactOccurred("light");
   else h.notificationOccurred(kind);
+}
+
+/** Opens an external page (e.g. the card payment page) — in Telegram's browser when available. */
+export function openExternal(url: string): void {
+  const app = getWebApp();
+  if (app?.openLink) app.openLink(url);
+  else window.open(url, "_blank", "noopener");
 }
 
 export function confirmDialog(message: string): Promise<boolean> {
