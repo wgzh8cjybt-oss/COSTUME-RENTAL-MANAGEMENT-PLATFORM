@@ -21,7 +21,7 @@ import {
 import { audit } from "../audit";
 import { postEntry, refreshMoneyStatus } from "../ledger";
 import { notifyCustomer, notifyStaff, Template } from "../notifications";
-import { billableDays, buildQuote, resolveUnitPrice, type RentalPeriod } from "../pricing";
+import { billableDays, buildQuote, quantityGroupOf, resolveUnitPrice, type RentalPeriod } from "../pricing";
 import { isPickupSlot } from "../pickup-schedule";
 import { getSettings, requireBookingRules, type BookingRules, type BusinessSettings } from "../settings";
 import { nextBookingNumber } from "./number";
@@ -104,7 +104,8 @@ export function buildPeriod(input: {
   return { method: "NOVA_POSHTA", startDate: input.startDate!, endDate: input.endDate! };
 }
 
-type VariantWithProduct = ProductVariant & { product: Product };
+/** The category carries the owner's quantity table (D-060). */
+type VariantWithProduct = ProductVariant & { product: Product & { category?: { id: string; quantityPrices: unknown } | null } };
 
 export type BookingLine = { variant: VariantWithProduct; quantity: number };
 
@@ -118,7 +119,7 @@ export async function loadLines(
   for (const i of items) merged.set(i.variantId, (merged.get(i.variantId) ?? 0) + i.quantity);
   const variants = await db.productVariant.findMany({
     where: { id: { in: [...merged.keys()] } },
-    include: { product: true },
+    include: { product: { include: { category: { select: { id: true, quantityPrices: true } } } } },
   });
   const lines: BookingLine[] = [];
   for (const [variantId, quantity] of merged) {
@@ -209,8 +210,10 @@ export async function checkAvailability(raw: {
   const estimate = buildQuote({
     days,
     units: lines.flatMap((l) =>
-      Array.from({ length: l.quantity }, () =>
-        resolveUnitPrice(l.variant.product, l.variant, { dayPriceOverride: null, depositOverride: null })),
+      Array.from({ length: l.quantity }, () => ({
+        ...resolveUnitPrice(l.variant.product, l.variant, { dayPriceOverride: null, depositOverride: null }),
+        quantityGroup: quantityGroupOf(l.variant.product),
+      })),
     ),
     rental: settings.rental,
     deliveryAmount: raw.deliveryMethod === "PICKUP" ? 0 : null,
@@ -364,7 +367,7 @@ export async function createBooking(
 
       // 2. Price from the units actually assigned (unit overrides apply, D-020).
       const unitPrices = picked.flatMap((p) =>
-        p.units.map((u) => resolveUnitPrice(p.line.variant.product, p.line.variant, u)),
+        p.units.map((u) => ({ ...resolveUnitPrice(p.line.variant.product, p.line.variant, u), quantityGroup: quantityGroupOf(p.line.variant.product) })),
       );
       const quote = buildQuote({
         days,

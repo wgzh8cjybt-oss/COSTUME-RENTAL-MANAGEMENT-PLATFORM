@@ -11,7 +11,7 @@ import { computeOccupancy, createBookingAllocation, pickUnits, releaseAllocation
 import { audit } from "../audit";
 import { lockBooking, postEntry, refreshMoneyStatus } from "../ledger";
 import { notifyCustomer, Template } from "../notifications";
-import { buildQuote, resolveUnitPrice, type Quote, type UnitPrice } from "../pricing";
+import { buildQuote, quantityGroupOf, resolveUnitPrice, snapshotQuantityGroups, type Quote, type UnitPrice } from "../pricing";
 import { getSettings, requireBookingRules } from "../settings";
 import { bookingLinesSchema, buildPeriod, loadLines, validateRentalTerms, type UnavailableLine } from "./create";
 import { periodOfBooking } from "./period";
@@ -106,9 +106,15 @@ export async function changeBookingDates(actor: Actor, raw: z.input<typeof chang
       throw new DomainError("UNAVAILABLE", "Units are not available for the new dates", { lines: unavailable });
     }
 
-    const unitPrices: UnitPrice[] = slots.map(({ slot }) => ({
-      dayPrice: slot.dayPrice, extraDayPrice: slot.extraDayPrice, deposit: slot.depositAmount,
-    }));
+    // Booking-time prices: the slot prices and the quantity tables from the price snapshot (D-060).
+    const snapshotGroups = snapshotQuantityGroups(booking.pricingSnapshot);
+    const unitPrices: UnitPrice[] = slots.map(({ slot, item }) => {
+      const tiers = item.product.categoryId ? snapshotGroups.get(item.product.categoryId) : undefined;
+      return {
+        dayPrice: slot.dayPrice, extraDayPrice: slot.extraDayPrice, deposit: slot.depositAmount,
+        quantityGroup: tiers && item.product.categoryId ? { key: item.product.categoryId, tiers } : null,
+      };
+    });
     const quote = buildQuote({ days, units: unitPrices, rental: settings.rental, deliveryAmount: booking.deliveryAmount });
     // Fees stay as charged at booking time.
     const totalDue = quote.rentAmount + booking.feesAmount + (booking.deliveryAmount ?? 0) + quote.depositAmount;
@@ -209,7 +215,9 @@ export async function changeBookingItems(actor: Actor, raw: z.input<typeof chang
     }
     if (unavailable.length) throw new DomainError("UNAVAILABLE", "Some items are not available", { lines: unavailable });
 
-    const prices = picked.flatMap((p) => p.units.map((u) => resolveUnitPrice(p.line.variant.product, p.line.variant, u)));
+    const prices = picked.flatMap((p) =>
+      p.units.map((u) => ({ ...resolveUnitPrice(p.line.variant.product, p.line.variant, u), quantityGroup: quantityGroupOf(p.line.variant.product) })),
+    );
     const quote: Quote = buildQuote({ days, units: prices, rental: settings.rental, deliveryAmount: booking.deliveryAmount });
     let k = 0;
     for (const [i, p] of picked.entries()) {
@@ -235,7 +243,11 @@ export async function changeBookingItems(actor: Actor, raw: z.input<typeof chang
     const totalDue = quote.rentAmount + booking.feesAmount + (booking.deliveryAmount ?? 0) + quote.depositAmount;
     await tx.booking.update({
       where: { id: booking.id },
-      data: { rentAmount: quote.rentAmount, discountAmount: quote.discountAmount, depositAmount: quote.depositAmount, totalDue, billableDays: days },
+      data: {
+        rentAmount: quote.rentAmount, discountAmount: quote.discountAmount, depositAmount: quote.depositAmount, totalDue, billableDays: days,
+        // Keep the snapshot current (quantity tables for a later date change, D-060).
+        pricingSnapshot: { ...quote, fees: (booking.pricingSnapshot as { fees?: unknown })?.fees ?? [], totalDue } as unknown as Prisma.InputJsonValue,
+      },
     });
     await refreshMoneyStatus(tx, booking.id);
     await audit(tx, actor, "booking.change_items", { type: "Booking", id: booking.id }, { items: input.items, rentDiff: diff });

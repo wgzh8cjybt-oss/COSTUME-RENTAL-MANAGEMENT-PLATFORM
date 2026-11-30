@@ -8,6 +8,7 @@ import { parseInput } from "@/server/validation";
 import { audit } from "./audit";
 import { localized } from "./catalog";
 import { mediaUrl } from "./storefront";
+import { parseQuantityTiers } from "./pricing";
 
 /** Owner Mini App read models and catalog edits beyond create/update (stage 6B). */
 
@@ -75,5 +76,15 @@ export async function setKitComponents(actor: Actor, raw: z.input<typeof setKitI
 
 export async function listCategoriesForAdmin(actor: Actor) {
   await authorize(actor, Permission.CATALOG_MANAGE, "admin.categories");
-  return getPrisma().category.findMany({ orderBy: [{ sortOrder: "asc" }, { slug: "asc" }] });
+  const rows = await getPrisma().category.findMany({
+    orderBy: [{ sortOrder: "asc" }, { slug: "asc" }],
+    include: { _count: { select: { products: true } }, products: { select: { dayPrice: true } } },
+  });
+  return rows.map(({ _count, products, ...c }) => ({
+    ...c,
+    quantityPrices: parseQuantityTiers(c.quantityPrices),
+    products: _count.products,
+    /** Distinct card prices of the category's costumes: the panel warns when they differ (D-060). */
+    dayPrices: [...new Set(products.map((p) => p.dayPrice))].sort((a, b) => a - b),
+  }));
 }

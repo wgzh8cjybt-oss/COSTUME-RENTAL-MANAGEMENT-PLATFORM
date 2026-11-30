@@ -86,6 +86,7 @@ export function AdminShell({ title, back, children }: { title: string; back?: bo
                 const active =
                   href === "/admin" ? pathname === "/admin" || pathname.startsWith("/admin/orders")
                     : href === "/admin/customers" ? pathname.startsWith(href) || pathname.startsWith("/admin/broadcasts")
+                      : href === "/admin/catalog" ? pathname.startsWith(href) || pathname.startsWith("/admin/categories")
                       : pathname.startsWith(href);
                 return (
                   <li key={href}>
@@ -332,6 +333,7 @@ function CatalogBody() {
   return (
     <div className="space-y-4">
       <Link href="/admin/catalog/new" className="block"><Button block>➕ Новий костюм</Button></Link>
+      <Link href="/admin/categories" className="block"><Button block variant="secondary">🏷 Категорії · ціни за кількість</Button></Link>
       {query.error && <ErrorState onRetry={query.reload} />}
       {query.loading && <Skeleton className="h-40" />}
       {query.data?.products.length === 0 && <EmptyState title="Каталог порожній" text="Додайте перший костюм." />}

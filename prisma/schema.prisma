@@ -356,6 +356,9 @@ model Category {
   name                 Json
   sortOrder            Int                   @default(0)
   isPublished          Boolean               @default(false)
+  /// «Чим більше — тим вигідніше» (D-060): [{ quantity, dayPrice }] — total price per day (kopecks) for N
+  /// costumes of this category in one booking, all costumes of the category counted together. Owner-edited.
+  quantityPrices       Json                  @default("[]")
   createdAt            DateTime              @default(now()) @db.Timestamptz(3)
   updatedAt            DateTime              @updatedAt @db.Timestamptz(3)
   products             Product[]

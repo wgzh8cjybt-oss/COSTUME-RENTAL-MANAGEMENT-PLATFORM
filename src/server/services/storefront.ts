@@ -12,6 +12,7 @@ import { getSettings, requireBookingRules } from "./settings";
 import { getStorage } from "@/server/integrations/storage";
 import { getTexts, PUBLIC_TEXT_KEYS } from "./texts";
 import { PRE_HANDOVER } from "./booking/status";
+import { parseQuantityTiers } from "./pricing";
 
 /** Customer-facing read models for the Mini App (stage 3). Only published data, no internals. */
 
@@ -102,7 +103,7 @@ export async function getProductBySlug(slug: string) {
   const p = await db.product.findFirst({
     where: { slug, status: "PUBLISHED" },
     include: {
-      category: { select: { slug: true, name: true } },
+      category: { select: { slug: true, name: true, quantityPrices: true } },
       variants: { where: { isActive: true }, orderBy: { sortOrder: "asc" } },
       kitComponents: { orderBy: { sortOrder: "asc" } },
       attributeValues: { include: { attribute: true } },
@@ -124,7 +125,9 @@ export async function getProductBySlug(slug: string) {
     description: p.description,
     color: p.color,
     careInstructions: p.careInstructions,
-    category: p.category,
+    category: p.category ? { slug: p.category.slug, name: p.category.name } : null,
+    /** «Чим більше — тим вигідніше» (D-060): the owner's table for this costume's category. */
+    quantityPrices: parseQuantityTiers(p.category?.quantityPrices),
     dayPrice: p.dayPrice,
     extraDayPrice: p.extraDayPrice,
     deposit: p.deposit,

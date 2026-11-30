@@ -7,6 +7,7 @@ import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
 import { audit } from "./audit";
 import { parseInput } from "@/server/validation";
+import { transliterate } from "@/lib/translit";
 
 /**
  * Staff allowlist (SPEC §15, §20): a Telegram ID is trusted only if an active StaffUser
@@ -74,14 +75,8 @@ export async function deactivateStaff(actor: Actor, raw: { staffId: string }) {
 const MAX_FAILED_LOGINS = 5;
 const LOCK_MINUTES = 15;
 
-const TRANSLIT: Record<string, string> = {
-  а: "a", б: "b", в: "v", г: "h", ґ: "g", д: "d", е: "e", є: "ie", ж: "zh", з: "z", и: "y", і: "i", ї: "i", й: "i",
-  к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "kh", ц: "ts", ч: "ch",
-  ш: "sh", щ: "shch", ь: "", ю: "iu", я: "ia", ы: "y", э: "e", ё: "io", ъ: "",
-};
-
 function loginBase(name: string): string {
-  const latin = name.toLowerCase().split("").map((c) => TRANSLIT[c] ?? c).join("");
+  const latin = transliterate(name);
   return latin.replace(/[^a-z0-9]+/g, "").slice(0, 20) || "staff";
 }
 

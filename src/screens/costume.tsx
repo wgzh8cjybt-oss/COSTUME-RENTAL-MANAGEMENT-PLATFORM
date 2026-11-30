@@ -16,6 +16,9 @@ type Variant = { id: string; sizeLabel: string; heightMinCm: number | null; heig
 type Product = {
   id: string; slug: string; kind: "COSTUME" | "ACCESSORY"; isInflatable: boolean; name: unknown; description: unknown; careInstructions: unknown;
   color: string | null; dayPrice: number; extraDayPrice: number | null; deposit: number; minDays: number | null; maxDays: number | null;
+  category: { slug: string; name: unknown } | null;
+  /** «Чим більше — тим вигідніше» (D-060). */
+  quantityPrices: Array<{ quantity: number; dayPrice: number }>;
   photos: Array<{ id: string; url: string | null; isCover: boolean }>;
   variants: Variant[];
   kit: Array<{ name: unknown; isRequired: boolean; quantity: number }>;
@@ -101,6 +104,23 @@ export function CostumeScreen({ slug }: { slug: string }) {
         <p className="text-sm text-hint">{t("common.deposit")}: {formatMoney(variant?.deposit ?? product.deposit)}</p>
         {product.minDays && <p className="text-sm text-hint">{t("costume.minDays")}: {product.minDays}</p>}
       </div>
+
+      {product.quantityPrices.length > 0 && (
+        <div className="mt-4 rounded-3xl bg-accent-soft p-4">
+          <p className="font-semibold text-accent">{t("costume.quantityTitle")}</p>
+          <ul className="mt-2 space-y-1 text-[15px]">
+            {product.quantityPrices.map((r) => (
+              <li key={r.quantity} className="flex justify-between">
+                <span>{r.quantity} {t("costume.quantityPcs")}</span>
+                <span className="font-semibold tabular-nums">{formatMoney(r.dayPrice)} {t("common.perDay")}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-hint">
+            {t("costume.quantityNote").replace("{category}", product.category ? pick(product.category.name, locale) : "")}
+          </p>
+        </div>
+      )}
 
       <div className="mt-5 space-y-5">
         {product.variants.length > 0 && (

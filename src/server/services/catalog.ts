@@ -7,6 +7,7 @@ import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
 import { audit } from "./audit";
 import { parseInput } from "@/server/validation";
+import { slugify } from "@/lib/translit";
 
 /** Catalog: categories, products (costumes and accessories), variants, kits, attributes (SPEC §4). */
 
@@ -19,26 +20,63 @@ function uniqueToConflict(error: unknown, what: string): never {
   throw error;
 }
 
+/** «Чим більше — тим вигідніше» (D-060): up to 30 rows «N costumes → total price per day», one per N, N ≥ 2. */
+export const quantityPricesInput = z
+  .array(z.object({ quantity: z.int().min(2).max(100), dayPrice: z.int().min(1).max(100_000_000) }))
+  .max(30)
+  .refine((rows) => new Set(rows.map((r) => r.quantity)).size === rows.length, "duplicate-quantity")
+  .transform((rows) => [...rows].sort((a, b) => a.quantity - b.quantity));
+
 export const createCategoryInput = z.object({
-  slug,
+  /** Optional: made from the Ukrainian name when not given ("Надувні" → "naduvni"). */
+  slug: slug.optional(),
   name: localized,
   parentId: z.uuid().optional(),
   sortOrder: z.int().default(0),
   isPublished: z.boolean().default(false),
+  quantityPrices: quantityPricesInput.optional(),
 });
 
 export async function createCategory(actor: Actor, raw: z.input<typeof createCategoryInput>) {
   const input = parseInput(createCategoryInput, raw);
   await authorize(actor, Permission.CATALOG_MANAGE, "category.create");
-  try {
-    return await withTransaction(async (tx) => {
-      const category = await tx.category.create({ data: input });
-      await audit(tx, actor, "category.create", { type: "Category", id: category.id });
-      return category;
-    });
-  } catch (e) {
-    uniqueToConflict(e, "Category slug");
+  const base = input.slug ?? slugify(input.name.uk, "category");
+  // An explicit slug must be unique; a generated one gets "-2", "-3"… when taken.
+  for (let attempt = 1; ; attempt++) {
+    const candidate = attempt === 1 ? base : `${base}-${attempt}`;
+    try {
+      return await withTransaction(async (tx) => {
+        const category = await tx.category.create({
+          data: { ...input, slug: candidate, quantityPrices: input.quantityPrices ?? [] },
+        });
+        await audit(tx, actor, "category.create", { type: "Category", id: category.id });
+        return category;
+      });
+    } catch (e) {
+      if (input.slug || attempt >= 20 || !isUniqueViolation(e)) uniqueToConflict(e, "Category slug");
+    }
   }
+}
+
+export const updateCategoryInput = z.object({
+  categoryId: z.uuid(),
+  name: localized.optional(),
+  isPublished: z.boolean().optional(),
+  sortOrder: z.int().optional(),
+  quantityPrices: quantityPricesInput.optional(),
+});
+
+/** Owner edits a category: name, publication, quantity prices (D-060). */
+export async function updateCategory(actor: Actor, raw: z.input<typeof updateCategoryInput>) {
+  const { categoryId, ...data } = parseInput(updateCategoryInput, raw);
+  await authorize(actor, Permission.CATALOG_MANAGE, "category.update");
+  return withTransaction(async (tx) => {
+    const exists = await tx.category.findUnique({ where: { id: categoryId }, select: { id: true } });
+    if (!exists) throw new DomainError("NOT_FOUND", "Category not found");
+    const category = await tx.category.update({ where: { id: categoryId }, data });
+    await audit(tx, actor, "category.update", { type: "Category", id: categoryId }, data.quantityPrices ? { quantityPrices: data.quantityPrices } : undefined);
+    return category;
+  });
 }
 
 const variantInput = z

@@ -18,7 +18,7 @@ import { RangeCalendar } from "@/ui/range-calendar";
 import { BookingStatusBadge, PaymentBadge } from "@/ui/status";
 
 type Quote = {
-  billableDays: number; rentSubtotal: number; discountPercent: number; discountAmount: number; rentAmount: number;
+  billableDays: number; rentSubtotal: number; quantityDiscountAmount?: number; discountPercent: number; discountAmount: number; rentAmount: number;
   feesAmount: number; deliveryAmount: number | null; depositAmount: number; totalDue: number;
 };
 type Alternatives = {
@@ -368,7 +368,12 @@ export function CartScreen() {
             <Notice tone="ok">{t("cart.available")}</Notice>
             <div className="mt-3">
               <Row label={`${t("cart.rent")} · ${quote.billableDays} ${t("common.days")}`} value={formatMoney(quote.rentSubtotal)} />
-              {quote.discountAmount > 0 && <Row label={`${t("cart.discount")} ${quote.discountPercent}%`} value={`−${formatMoney(quote.discountAmount)}`} />}
+              {(quote.quantityDiscountAmount ?? 0) > 0 && (
+                <Row label={t("cart.quantityDiscount")} value={`−${formatMoney(quote.quantityDiscountAmount ?? 0)}`} />
+              )}
+              {quote.discountAmount - (quote.quantityDiscountAmount ?? 0) > 0 && (
+                <Row label={`${t("cart.discount")} ${quote.discountPercent}%`} value={`−${formatMoney(quote.discountAmount - (quote.quantityDiscountAmount ?? 0))}`} />
+              )}
               {quote.feesAmount > 0 && <Row label={t("cart.fees")} value={formatMoney(quote.feesAmount)} />}
               <Row label={t("cart.delivery")} value={method === "PICKUP" ? t("cart.deliveryPickup") : t("cart.deliveryTariff")} />
               <Row label={t("common.deposit")} value={formatMoney(quote.depositAmount)} />
