@@ -179,7 +179,7 @@ function OrdersBody() {
 type BookingCard = BookingRow & {
   depositStatus: string; contactPhone: string; billableDays: number; rentAmount: number; depositAmount: number; comment: string | null;
   customer: { username: string | null; botBlockedAt: string | null };
-  items: Array<{ quantity: number; product: { name: unknown; sku: string }; variant: { sizeLabel: string }; units: Array<{ unit: { inventoryNumber: string; state: string } }> }>;
+  items: Array<{ quantity: number; depositAmount: number; product: { name: unknown; sku: string }; variant: { sizeLabel: string }; units: Array<{ unit: { inventoryNumber: string; state: string } }> }>;
   delivery: { pickupAddress: string | null; city: string | null; warehouse: string | null; recipientName: string | null; recipientPhone: string | null; waybills: Array<{ direction: string; number: string }> } | null;
 };
 type OrderData = Omit<PanelBooking, "booking"> & { booking: BookingCard };
@@ -231,7 +231,13 @@ function OrderSummary({ data }: { data: OrderData }) {
       <Section title="Костюми">
         <Card>
           {b.items.map((i, k) => (
-            <Row key={k} label={`${pick(i.product.name, locale)} · ${i.variant.sizeLabel}`} value={i.units.map((u) => u.unit.inventoryNumber).join(", ")} />
+            <div key={k} className="py-1.5">
+              <div className="flex items-baseline justify-between gap-3">
+                <span>{pick(i.product.name, locale)} · {i.variant.sizeLabel}{i.quantity > 1 ? ` × ${i.quantity}` : ""}</span>
+                <span className="text-right text-sm text-hint tabular-nums">застава {formatMoney(i.depositAmount)}</span>
+              </div>
+              {i.units.length > 0 && <p className="text-sm text-hint">{i.units.map((u) => u.unit.inventoryNumber).join(", ")}</p>}
+            </div>
           ))}
         </Card>
       </Section>
@@ -312,7 +318,7 @@ function SettingsBody() {
 
 // ───────────────────────────── Catalog ─────────────────────────────
 
-type ProductRow = { id: string; sku: string; name: unknown; status: string; isInflatable: boolean; dayPrice: number; sizes: string[]; units: number; unitsAvailable: number; coverUrl: string | null };
+type ProductRow = { id: string; sku: string; name: unknown; status: string; isInflatable: boolean; dayPrice: number; deposit: number; sizes: string[]; units: number; unitsAvailable: number; coverUrl: string | null };
 
 const STATUS_LABEL: Record<string, string> = { DRAFT: "Чернетка", PUBLISHED: "Опубліковано", ARCHIVED: "Архів" };
 
@@ -344,7 +350,7 @@ function CatalogBody() {
               <Photo url={p.coverUrl} alt={pick(p.name, locale)} className="h-20 w-16 shrink-0 rounded-2xl" />
               <div className="min-w-0 flex-1">
                 <p className="truncate font-semibold">{pick(p.name, locale)}</p>
-                <p className="text-sm text-hint">{p.sku} · {formatMoney(p.dayPrice)} / доба</p>
+                <p className="text-sm text-hint">{p.sku} · {formatMoney(p.dayPrice)} / доба · застава {formatMoney(p.deposit)}</p>
                 <p className="text-sm text-hint">Розміри: {p.sizes.join(", ") || "—"} · екземплярів {p.unitsAvailable}/{p.units}</p>
                 <Badge tone={p.status === "PUBLISHED" ? "ok" : "neutral"}>{STATUS_LABEL[p.status]}</Badge>
               </div>

@@ -109,10 +109,15 @@ export function CostumeScreen({ slug }: { slug: string }) {
         <div className="mt-4 rounded-3xl bg-accent-soft p-4">
           <p className="font-semibold text-accent">{t("costume.quantityTitle")}</p>
           <ul className="mt-2 space-y-1 text-[15px]">
-            {[{ quantity: 1, dayPrice: product.dayPrice }, ...product.quantityPrices].map((r) => (
-              <li key={r.quantity} className="flex justify-between">
+            {[{ quantity: 1, dayPrice: variant?.dayPrice ?? product.dayPrice }, ...product.quantityPrices].map((r) => (
+              <li key={r.quantity} className="flex items-start justify-between gap-3">
                 <span>{r.quantity} {t("costume.quantityPcs")}</span>
-                <span className="font-semibold tabular-nums">{formatMoney(r.dayPrice)} {t("common.perDay")}</span>
+                <span className="text-right">
+                  <span className="block font-semibold tabular-nums">{formatMoney(r.dayPrice)} {t("common.perDay")}</span>
+                  <span className="block text-xs text-hint tabular-nums">
+                    {t("costume.plusDeposit")} {formatMoney(r.quantity * (variant?.deposit ?? product.deposit))}
+                  </span>
+                </span>
               </li>
             ))}
           </ul>

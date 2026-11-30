@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as categoriesRoute from "@/app/api/admin/categories/route";
 import * as productRoute from "@/app/api/admin/products/[id]/route";
+import { renderCard } from "@/bots/admin/card";
 import { slugify } from "@/lib/translit";
 import { changeBookingDates, changeBookingItems, checkAvailability } from "@/server/services/booking";
 import { createCategory, updateCategory, updateProduct } from "@/server/services/catalog";
@@ -10,6 +11,7 @@ import {
   buildQuote, parseQuantityTiers, quantityDayPrice, snapshotQuantityGroups, type QuantityTier, type UnitPrice,
 } from "@/server/services/pricing";
 import { settingsSchema } from "@/server/services/settings";
+import { getAdminBooking } from "@/server/services/admin-queries";
 import { createStaffAccount, loginStaff } from "@/server/services/staff";
 import { getProductBySlug } from "@/server/services/storefront";
 import {
@@ -185,6 +187,23 @@ describe("quantity prices in the catalog and bookings (D-060)", () => {
     expect(snap.quantityDiscounts).toEqual([expect.objectContaining({ key: dino.product.id, quantity: 4, dayPrice: 140_000, tiers: TABLE })]);
   });
 
+  it("deposits differ per costume, to the kopeck, and add up per piece; the owner sees each costume's deposit", async () => {
+    const owner = await makeOwner();
+    await configure(owner);
+    const mouse = await makeCostume(owner, { units: 1, deposit: 100_000 });
+    const dino = await makeCostume(owner, { units: 2, deposit: 143_605 });
+    const items = [{ variantId: mouse.variant(), quantity: 1 }, { variantId: dino.variant(), quantity: 2 }];
+    const { bookingId } = await book(await makeCustomer(), pickupBooking(mouse.variant(), { items }));
+    const b = await db().booking.findUniqueOrThrow({ where: { id: bookingId }, include: { items: true } });
+    expect(b.depositAmount).toBe(100_000 + 2 * 143_605);
+    const byProduct = Object.fromEntries(b.items.map((i) => [i.productId, i.depositAmount]));
+    expect(byProduct).toEqual({ [mouse.product.id]: 100_000, [dino.product.id]: 287_210 });
+    const card = renderCard((await getAdminBooking(owner, bookingId))!).replace(/\s/g, " ");
+    expect(card).toContain("застава 1 000 ₴");
+    expect(card).toContain("застава 2 872,10 ₴");
+    expect(card).toContain(`Застава ${"3 872,10 ₴"}`);
+  });
+
   it("composition change re-prices with the current table; a date change keeps the booking-time table", async () => {
     const { owner, dino } = await setup();
     const { bookingId } = await book(await makeCustomer(), pickupBooking(dino.variant(), { items: [{ variantId: dino.variant(), quantity: 4 }] }));
@@ -230,6 +249,21 @@ describe("panel API: costume table and categories (D-060)", () => {
     process.env.OWNER_TELEGRAM_ID = saved.owner;
     if (saved.token === undefined) delete process.env.TELEGRAM_ADMIN_BOT_TOKEN;
     if (saved.owner === undefined) delete process.env.OWNER_TELEGRAM_ID;
+  });
+
+  it("the panel saves a costume without a category: price and deposit change like any field", async () => {
+    const owner = await makeOwner();
+    const { product } = await makeCostume(owner, { dayPrice: 50_000, deposit: 143_650 });
+    const path = `/api/admin/products/${product.id}`;
+    // Exactly what the costume form sends: «— без категорії —» = null.
+    const res = await productRoute.PATCH(req(path, OWNER_ID, "PATCH", { categoryId: null, dayPrice: 43_800, deposit: 150_025, quantityPrices: [] }), ctx(product.id));
+    expect(res.status).toBe(200);
+    expect(await db().product.findUniqueOrThrow({ where: { id: product.id } })).toMatchObject({ categoryId: null, dayPrice: 43_800, deposit: 150_025 });
+    // And a costume can be taken out of its category.
+    const cat = (await createCategory(owner, { name: { uk: "Надувні" } }))!;
+    await db().product.update({ where: { id: product.id }, data: { categoryId: cat.id } });
+    expect((await productRoute.PATCH(req(path, OWNER_ID, "PATCH", { categoryId: null }), ctx(product.id))).status).toBe(200);
+    expect((await db().product.findUniqueOrThrow({ where: { id: product.id } })).categoryId).toBeNull();
   });
 
   it("owner edits a costume's table and creates categories; staff cannot", async () => {

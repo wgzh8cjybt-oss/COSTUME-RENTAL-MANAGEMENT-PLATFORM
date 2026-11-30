@@ -100,7 +100,8 @@ const productFields = {
   slug,
   kind: z.enum(["COSTUME", "ACCESSORY"]).default("COSTUME"),
   isInflatable: z.boolean().default(false),
-  categoryId: z.uuid().optional(),
+  /** null = no category: the panel sends null when «— без категорії —» is chosen. */
+  categoryId: z.uuid().nullable().optional(),
   name: localized,
   description: localized.optional(),
   color: z.string().max(60).optional(),

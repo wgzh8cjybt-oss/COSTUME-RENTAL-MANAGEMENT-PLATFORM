@@ -261,6 +261,10 @@ export function CartScreen() {
                 <div className="min-w-0 flex-1">
                   <Link href={`/costume/${i.slug}`} className="block truncate font-semibold">{pick(i.name, locale)}</Link>
                   <p className="text-sm text-hint">{i.sizeLabel} · {formatMoney(i.dayPrice)} {t("common.perDay")}</p>
+                  <p className="text-sm text-hint">
+                    {t("common.deposit")}: {formatMoney(i.deposit)}
+                    {i.quantity > 1 ? ` × ${i.quantity} = ${formatMoney(i.deposit * i.quantity)}` : ""}
+                  </p>
                 </div>
                 <Stepper value={i.quantity} onChange={(v) => cart.setQuantity(i.variantId, v)} />
                 <button type="button" onClick={() => cart.remove(i.variantId)} className="p-1 text-hint" aria-label={t("cart.remove")}>

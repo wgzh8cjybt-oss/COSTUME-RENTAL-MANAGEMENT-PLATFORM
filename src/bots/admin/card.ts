@@ -68,7 +68,7 @@ export function renderCard({ booking: b, balances, canSeeFinance }: AdminBooking
   for (const item of b.items) {
     const name = escapeHtml((item.product.name as { uk?: string })?.uk ?? item.product.sku);
     const units = item.units.map((u) => u.unit.inventoryNumber).join(", ");
-    lines.push(`🎭 ${name} · ${escapeHtml(item.variant.sizeLabel)} × ${item.quantity}${units ? ` — ${escapeHtml(units)}` : ""}`);
+    lines.push(`🎭 ${name} · ${escapeHtml(item.variant.sizeLabel)} × ${item.quantity}${units ? ` — ${escapeHtml(units)}` : ""} · застава ${formatUAH(item.depositAmount)}`);
   }
   lines.push(`💰 Оренда ${formatUAH(b.rentAmount)} · Застава ${formatUAH(b.depositAmount)} · Разом ${formatUAH(b.totalDue)}`);
   lines.push(`💳 ${uk(`payment.${b.paymentStatus}`)} · 🔒 ${uk(`deposit.${b.depositStatus}`)}`);
