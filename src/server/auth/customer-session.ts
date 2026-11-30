@@ -13,8 +13,13 @@ export function readInitData(request: Request): string | null {
   return rest.join(" ");
 }
 
-export function localeFromTelegram(languageCode: string | undefined): "uk" | "ru" {
-  return languageCode?.toLowerCase().startsWith("ru") ? "ru" : "uk";
+/**
+ * Owner 30.11.2026 (D-065): the client bot and the Mini App speak Ukrainian to everyone, whatever the
+ * Telegram language. The Russian texts stay prepared but are not chosen automatically.
+ */
+export function localeFromTelegram(languageCode: string | undefined): "uk" {
+  void languageCode;
+  return "uk";
 }
 
 async function upsertCustomer(user: TelegramUser): Promise<Customer> {

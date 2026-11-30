@@ -5,7 +5,8 @@ import { usePathname } from "next/navigation";
 import { forwardRef } from "react";
 import { useApp, useTelegramBack } from "@/client/app-context";
 import { useCart } from "@/client/cart";
-import { IconAlert, IconBag, IconGrid, IconInfo, IconList, IconMask } from "./icons";
+import { haptic } from "@/client/telegram";
+import { IconAlert, IconBag, IconGrid, IconInfo, IconList, IconMask, IconMoon, IconSun } from "./icons";
 
 export function cx(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
@@ -226,6 +227,31 @@ export function TabBar() {
   );
 }
 
+/** «День / ніч»: switches the client Mini App between the light and the dark theme (D-065). */
+export function ThemeToggle({ className, onBrand }: { className?: string; onBrand?: boolean }) {
+  const { theme, toggleTheme, t } = useApp();
+  const dark = theme === "dark";
+  const label = t(dark ? "theme.toLight" : "theme.toDark");
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        haptic("light");
+        toggleTheme();
+      }}
+      aria-label={label}
+      title={label}
+      className={cx(
+        "grid h-10 w-10 shrink-0 place-items-center rounded-full transition active:scale-95",
+        onBrand ? "bg-white/20 text-white" : "bg-section text-accent shadow-sm",
+        className,
+      )}
+    >
+      {dark ? <IconSun className="h-5 w-5" /> : <IconMoon className="h-5 w-5" />}
+    </button>
+  );
+}
+
 /** Screen shell: title, optional back (Telegram BackButton inside Telegram), tab bar. */
 export function Screen({ title, back, children, tabs = true }: { title?: string; back?: boolean; children: React.ReactNode; tabs?: boolean }) {
   const { inTelegram } = useApp();
@@ -240,6 +266,7 @@ export function Screen({ title, back, children, tabs = true }: { title?: string;
             </button>
           )}
           <h1 className="text-[22px] font-bold leading-tight">{title}</h1>
+          <ThemeToggle className="ml-auto" />
         </header>
       )}
       {children}

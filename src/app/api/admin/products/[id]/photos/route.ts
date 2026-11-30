@@ -5,7 +5,7 @@ import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
 import { json, readJson, route } from "@/server/http";
 import { getStorage } from "@/server/integrations/storage";
-import { registerProductPhoto, reorderPhotos, requestPhotoProcessing, reviewProcessedPhoto, setCoverPhoto } from "@/server/services/media";
+import { registerProductPhoto, reorderPhotos, requestPhotoProcessing, reviewProcessedPhoto, setCoverPhoto, STANDARD_PROCESSING } from "@/server/services/media";
 import { parseInput } from "@/server/validation";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +16,8 @@ const MAX_BYTES = 15 * 1024 * 1024;
 const action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("order"), photoIds: z.array(z.uuid()).min(1) }),
   z.object({ action: z.literal("cover"), photoId: z.uuid() }),
+  z.object({ action: z.literal("process"), photoId: z.uuid() }),
+  // The name used by panels opened before the enhancement was added: the same processing.
   z.object({ action: z.literal("removeBackground"), photoId: z.uuid() }),
   z.object({ action: z.literal("review"), photoId: z.uuid(), decision: z.enum(["APPROVED", "REJECTED"]) }),
 ]);
@@ -23,8 +25,8 @@ const action = z.discriminatedUnion("action", [
 /**
  * multipart/form-data with `file` → upload original to S3/R2 and attach (owner only);
  * JSON {action: "order" | "cover"} → manual order / cover (addendum A);
- * JSON {action: "removeBackground"} → queue background removal; {action: "review"} → which version
- * customers see: APPROVED (without background) or REJECTED (the original) (D-002).
+ * JSON {action: "process"} → queue processing (background removal + light/sharpness); {action: "review"} →
+ * which version customers see: APPROVED (processed) or REJECTED (the original) (D-002).
  */
 export const POST = route(async (request: Request, ctx: { params: Promise<{ id: string }> }) => {
   const { actor } = await authenticateStaffRequest(request);
@@ -48,7 +50,9 @@ export const POST = route(async (request: Request, ctx: { params: Promise<{ id: 
   const input = parseInput(action, await readJson(request));
   if (input.action === "order") await reorderPhotos(actor, { productId, photoIds: input.photoIds });
   else if (input.action === "cover") await setCoverPhoto(actor, { photoId: input.photoId });
-  else if (input.action === "removeBackground") await requestPhotoProcessing(actor, { photoId: input.photoId, operations: ["REMOVE_BACKGROUND"] });
+  else if (input.action === "process" || input.action === "removeBackground") {
+    await requestPhotoProcessing(actor, { photoId: input.photoId, operations: [...STANDARD_PROCESSING] });
+  }
   else await reviewProcessedPhoto(actor, { photoId: input.photoId, decision: input.decision });
   return json({ ok: true });
 });

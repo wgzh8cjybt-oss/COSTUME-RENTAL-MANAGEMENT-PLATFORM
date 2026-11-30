@@ -93,3 +93,34 @@ body {
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
+
+/*
+ * «День / ніч» chosen by the customer (D-065): wins over Telegram's theme. Same colours as
+ * src/client/theme.ts (Telegram header and bars).
+ */
+:root[data-theme="light"] {
+  --c-bg: #ffffff;
+  --c-surface: #f4f2f9;
+  --c-section: #ffffff;
+  --c-text: #16141d;
+  --c-hint: #6f6a80;
+  --c-link: var(--brand);
+  --c-danger: #d92d20;
+  --c-ok: #15803d;
+  --c-warn: #b45309;
+  --c-accent-soft: color-mix(in srgb, var(--brand) 13%, transparent);
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --c-bg: #17141f;
+  --c-surface: #121019;
+  --c-section: #1f1b2b;
+  --c-text: #f3f1fa;
+  --c-hint: #9d97b3;
+  --c-link: #b794ff;
+  --c-danger: #f87171;
+  --c-ok: #4ade80;
+  --c-warn: #fbbf24;
+  --c-accent-soft: color-mix(in srgb, var(--brand) 28%, transparent);
+  color-scheme: dark;
+}

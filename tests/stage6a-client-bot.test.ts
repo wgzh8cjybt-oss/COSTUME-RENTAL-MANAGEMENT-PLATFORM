@@ -78,7 +78,10 @@ describe("client bot updates (stage 6A)", () => {
     // /start = greeting only: nothing is asked up front, contacts come at checkout (D-058).
     expect(tg.messages()).toHaveLength(2);
     msg = tg.messages()[1]!.body;
-    expect(String(msg.text)).toContain("Здравствуйте! Это");
+    // D-065: Ukrainian for everyone, also when Telegram is set to Russian.
+    expect(String(msg.text)).not.toContain("Здравствуйте");
+    expect(String(msg.text)).toContain("Агентство «Святкове сяйво»");
+    expect((await db().customer.findUniqueOrThrow({ where: { telegramId: 900100201n } })).locale).toBe("uk");
     expect(JSON.stringify(msg.reply_markup)).toContain("https://miniapp.example.test/");
   });
 

@@ -34,7 +34,7 @@ export class ImageProcessingError extends Error {
   }
 }
 
-/** What the background-removal child process answers (./cutout-child.ts → ./local.ts). */
-export type CutoutReply =
+/** What the photo-processing child process answers (./photo-child.ts → ./local.ts). */
+export type PhotoChildReply =
   | { ok: true; bytes: Uint8Array; mimeType: string; width: number; height: number }
   | { ok: false; message: string; retryable: boolean };

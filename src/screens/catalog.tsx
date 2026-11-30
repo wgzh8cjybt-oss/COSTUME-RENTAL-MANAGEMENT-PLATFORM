@@ -6,7 +6,7 @@ import { useApp } from "@/client/app-context";
 import { formatMoney, pick } from "@/client/format";
 import { useFetch } from "@/client/use-fetch";
 import { IconSearch } from "@/ui/icons";
-import { Chip, EmptyState, ErrorState, Screen, Skeleton, TextInput } from "@/ui/kit";
+import { Chip, EmptyState, ErrorState, Screen, Skeleton, TextInput, ThemeToggle } from "@/ui/kit";
 import { Photo } from "@/ui/photo";
 
 type Category = { id: string; slug: string; name: unknown };
@@ -40,8 +40,13 @@ export function CatalogScreen() {
   return (
     <Screen>
       <div className="mb-4 rounded-[28px] bg-gradient-to-br from-[#7c3aed] to-[#a855f7] p-5 text-white shadow-[0_16px_40px_-20px_#7c3aed]">
-        <p className="text-sm opacity-90">{settings?.brand ?? t("app.title")}</p>
-        <h1 className="mt-1 text-[24px] font-bold leading-tight">{t("catalog.hello")}</h1>
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm opacity-90">{settings?.brand ?? t("app.title")}</p>
+            <h1 className="mt-1 text-[24px] font-bold leading-tight">{t("catalog.hello")}</h1>
+          </div>
+          <ThemeToggle onBrand />
+        </div>
         <div className="relative mt-4">
           <IconSearch className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-[#6f6a80]" />
           <TextInput value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("catalog.search")} className="border-0 bg-white pl-11 text-[#16141d]" />

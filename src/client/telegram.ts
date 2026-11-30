@@ -14,6 +14,11 @@ export type TelegramWebApp = {
   openLink?: (url: string) => void;
   onEvent?: (event: string, cb: () => void) => void;
   offEvent?: (event: string, cb: () => void) => void;
+  /** Telegram's own header / background / bottom bar colours around the Mini App. */
+  setHeaderColor?: (color: string) => void;
+  setBackgroundColor?: (color: string) => void;
+  setBottomBarColor?: (color: string) => void;
+  isVersionAtLeast?: (version: string) => boolean;
 };
 
 declare global {

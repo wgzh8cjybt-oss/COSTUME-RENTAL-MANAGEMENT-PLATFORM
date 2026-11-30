@@ -1,5 +1,6 @@
 import type { InferenceSession } from "onnxruntime-node";
 import sharp from "sharp";
+import { encodePhoto, type DecodedPhoto, type EncodedPhoto } from "./photo-io";
 import { ImageProcessingError } from "./types";
 
 /**
@@ -9,8 +10,8 @@ import { ImageProcessingError } from "./types";
  *   RGB → resize to 1024×1024 (Lanczos) → divide by the image maximum → normalize with the ImageNet
  *   mean/std → CHW float32; output: sigmoid(out[0][:, 0]) → min-max → ×255 (uint8) → resize back
  *   to the photo size (Lanczos) → alpha channel.
- * The colours of the photo are never changed: only the alpha channel is added (the costume stays as is).
- * Runs only inside the child process (./cutout-child.ts); the model file is downloaded at build time and
+ * Only the alpha channel comes from here: colours are never changed by the model.
+ * Runs only inside the child process (./photo-child.ts); the model file is downloaded at build time and
  * checked by SHA-256 (scripts/fetch-model.mjs).
  */
 const SIZE = 1024;
@@ -67,31 +68,8 @@ export function toMask(logits: Float32Array, pixels = SIZE * SIZE): Uint8Array {
   return mask;
 }
 
-export type DecodedPhoto = { rgb: Buffer; width: number; height: number };
-
-/**
- * Decodes the photo the way customers see it (EXIF orientation applied); transparent pixels become white.
- * Done before the model is loaded, so a broken or unsupported file (e.g. HEIC) fails at once.
- */
-export async function decodePhoto(bytes: Uint8Array): Promise<DecodedPhoto> {
-  try {
-    const { data, info } = await sharp(bytes, { failOn: "error", autoOrient: true })
-      .flatten({ background: "#ffffff" })
-      .toColourspace("srgb")
-      .raw()
-      .toBuffer({ resolveWithObject: true });
-    if (info.channels !== 3) throw new Error(`Expected 3 colour channels, got ${info.channels}`);
-    return { rgb: data, width: info.width, height: info.height };
-  } catch (error) {
-    // Unsupported or broken file (e.g. HEIC): retrying will not help.
-    throw new ImageProcessingError(`Cannot read the image: ${error instanceof Error ? error.message : String(error)}`, false);
-  }
-}
-
-export type Cutout = { bytes: Uint8Array; mimeType: "image/webp"; width: number; height: number };
-
-/** The photo with a transparent background (WebP with alpha; colours untouched). */
-export async function removeBackground(session: InferenceSession, photo: DecodedPhoto): Promise<Cutout> {
+/** The BiRefNet mask at the photo's size: one byte of opacity per pixel (255 = the costume). */
+export async function predictAlpha(session: InferenceSession, photo: DecodedPhoto): Promise<Buffer> {
   const { rgb, width, height } = photo;
   const resized = await sharp(rgb, { raw: { width, height, channels: 3 } })
     .resize(SIZE, SIZE, { fit: "fill", kernel: "lanczos3" })
@@ -110,9 +88,10 @@ export async function removeBackground(session: InferenceSession, photo: Decoded
     .raw()
     .toBuffer({ resolveWithObject: true });
   if (alpha.info.channels !== 1 || alpha.data.length !== width * height) throw new Error("Unexpected mask size");
-  const webp = await sharp(rgb, { raw: { width, height, channels: 3 } })
-    .joinChannel(alpha.data, { raw: { width, height, channels: 1 } })
-    .webp({ quality: 92, alphaQuality: 100, effort: 4 })
-    .toBuffer();
-  return { bytes: new Uint8Array(webp), mimeType: "image/webp", width, height };
+  return alpha.data;
+}
+
+/** The photo with a transparent background (WebP with alpha; colours untouched). */
+export async function removeBackground(session: InferenceSession, photo: DecodedPhoto): Promise<EncodedPhoto> {
+  return encodePhoto(photo, await predictAlpha(session, photo));
 }

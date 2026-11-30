@@ -820,7 +820,7 @@ function PhotosSection({ product: p, run, reload }: { product: ProductFull; run:
         data.set("file", file);
         await api.upload(`/api/admin/products/${p.id}/photos`, data);
       }
-    }, ai.available ? "Фото завантажено — прибираємо фон" : "Фото завантажено");
+    }, ai.available ? "Фото завантажено — обробляємо" : "Фото завантажено");
     setUploading(false);
   };
   const link = "text-xs font-semibold text-accent";
@@ -829,7 +829,7 @@ function PhotosSection({ product: p, run, reload }: { product: ProductFull; run:
       <Card className="space-y-3">
         {toReview > 0 && (
           <Notice tone="ok">
-            Фон прибрано на {toReview} фото — перевірте і схваліть. Доки не схвалите, клієнти бачать оригінал.
+            Оброблено {toReview} фото (без фону, світло й різкість) — перевірте і схваліть. Доки не схвалите, клієнти бачать оригінал.
           </Notice>
         )}
         <div className="grid grid-cols-2 gap-3">
@@ -857,7 +857,7 @@ function PhotosSection({ product: p, run, reload }: { product: ProductFull; run:
                   )}
                   {busy && (
                     <span className="absolute inset-x-1 bottom-1 rounded-xl bg-black/60 px-2 py-1 text-center text-[11px] font-semibold text-white">
-                      ⏳ Прибираємо фон…
+                      ⏳ Обробляємо…
                     </span>
                   )}
                 </button>
@@ -872,7 +872,7 @@ function PhotosSection({ product: p, run, reload }: { product: ProductFull; run:
                 </div>
                 {done && ph.approvalStatus === "PENDING" && (
                   <div className="grid gap-1.5">
-                    <Button className="min-h-9 px-2 text-sm" onClick={() => post({ action: "review", photoId: ph.id, decision: "APPROVED" }, "Клієнти бачать фото без фону")}>
+                    <Button className="min-h-9 px-2 text-sm" onClick={() => post({ action: "review", photoId: ph.id, decision: "APPROVED" }, "Клієнти бачать оброблене фото")}>
                       ✅ Схвалити
                     </Button>
                     <Button variant="secondary" className="min-h-9 px-2 text-xs" onClick={() => post({ action: "review", photoId: ph.id, decision: "REJECTED" }, "Клієнти бачать оригінал")}>
@@ -882,7 +882,7 @@ function PhotosSection({ product: p, run, reload }: { product: ProductFull; run:
                 )}
                 {done && ph.approvalStatus === "APPROVED" && (
                   <p className="text-xs text-hint">
-                    ✅ Без фону ·{" "}
+                    ✅ Оброблене ·{" "}
                     <button type="button" className={link} onClick={() => post({ action: "review", photoId: ph.id, decision: "REJECTED" }, "Клієнти бачать оригінал")}>
                       показувати оригінал
                     </button>
@@ -891,8 +891,8 @@ function PhotosSection({ product: p, run, reload }: { product: ProductFull; run:
                 {done && ph.approvalStatus === "REJECTED" && (
                   <p className="text-xs text-hint">
                     Оригінал ·{" "}
-                    <button type="button" className={link} onClick={() => post({ action: "review", photoId: ph.id, decision: "APPROVED" }, "Клієнти бачать фото без фону")}>
-                      показувати без фону
+                    <button type="button" className={link} onClick={() => post({ action: "review", photoId: ph.id, decision: "APPROVED" }, "Клієнти бачать оброблене фото")}>
+                      показувати оброблене
                     </button>
                   </p>
                 )}
@@ -902,7 +902,7 @@ function PhotosSection({ product: p, run, reload }: { product: ProductFull; run:
                     {ai.available && !ph.heic && (
                       <>
                         {" · "}
-                        <button type="button" className={link} onClick={() => post({ action: "removeBackground", photoId: ph.id }, "Пробуємо ще раз")}>
+                        <button type="button" className={link} onClick={() => post({ action: "process", photoId: ph.id }, "Пробуємо ще раз")}>
                           ще раз
                         </button>
                       </>
@@ -910,11 +910,11 @@ function PhotosSection({ product: p, run, reload }: { product: ProductFull; run:
                   </p>
                 )}
                 {ph.processingStatus === "NOT_REQUESTED" && ai.available && !ph.heic && (
-                  <button type="button" className={link} onClick={() => post({ action: "removeBackground", photoId: ph.id }, "Прибираємо фон")}>
-                    ✨ Прибрати фон
+                  <button type="button" className={link} onClick={() => post({ action: "process", photoId: ph.id }, "Обробляємо")}>
+                    ✨ Обробити фото
                   </button>
                 )}
-                {ph.processingStatus === "NOT_REQUESTED" && ai.available && ph.heic && <p className="text-xs text-hint">HEIC: фон не прибирається</p>}
+                {ph.processingStatus === "NOT_REQUESTED" && ai.available && ph.heic && <p className="text-xs text-hint">HEIC: обробка недоступна</p>}
               </div>
             );
           })}
@@ -925,12 +925,12 @@ function PhotosSection({ product: p, run, reload }: { product: ProductFull; run:
         </label>
         <p className="text-xs text-hint">
           {ai.available
-            ? "Фон прибирається автоматично після завантаження (≈ 15–30 с на фото). Оригінал зберігається завжди; клієнти бачать фото без фону лише після «Схвалити». Торкніться фото, щоб порівняти до і після."
+            ? "Після завантаження фото обробляється автоматично (≈ 15–30 с): прибирається фон, покращуються світло й різкість; кольори костюма не змінюються. Оригінал зберігається завжди; клієнти бачать оброблене фото лише після «Схвалити». Торкніться фото, щоб порівняти до і після."
             : ai.reason === "low-memory"
-              ? `Прибирання фону вимкнене: серверу потрібно щонайменше 8 ГБ пам'яті${ai.memoryGb ? ` (зараз ${ai.memoryGb} ГБ)` : ""}. Оригінали зберігаються як є.`
+              ? `Обробка фото вимкнена: серверу потрібно щонайменше 8 ГБ пам'яті${ai.memoryGb ? ` (зараз ${ai.memoryGb} ГБ)` : ""}. Оригінали зберігаються як є.`
               : ai.reason === "disabled"
-                ? "Прибирання фону вимкнене в налаштуваннях сервера. Оригінали зберігаються як є."
-                : "Прибирання фону: очікує налаштування на сервері. Оригінали зберігаються як є."}
+                ? "Обробка фото вимкнена в налаштуваннях сервера. Оригінали зберігаються як є."
+                : "Обробка фото: очікує налаштування на сервері. Оригінали зберігаються як є."}
         </p>
       </Card>
     </Section>

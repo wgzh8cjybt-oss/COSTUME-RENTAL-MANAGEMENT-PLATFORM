@@ -1,10 +1,11 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { translate, type Locale, type MessageKey } from "@/i18n/dictionaries";
 import { CartProvider } from "./cart";
 import { getWebApp } from "./telegram";
+import { applyTheme, saveTheme, storedTheme, type ThemeChoice } from "./theme";
 import { useFetch } from "./use-fetch";
 
 export type PublicSettings = {
@@ -22,6 +23,9 @@ export type PublicSettings = {
 
 type AppApi = {
   locale: Locale;
+  /** What the customer sees now: their own choice («день / ніч») or Telegram's theme (D-065). */
+  theme: ThemeChoice;
+  toggleTheme(): void;
   t: (key: MessageKey) => string;
   inTelegram: boolean;
   settings: PublicSettings | null;
@@ -32,23 +36,44 @@ type AppApi = {
 const AppContext = createContext<AppApi | null>(null);
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
-  const [locale, setLocale] = useState<Locale>("uk");
+  // D-065: Ukrainian for everyone (the Russian dictionary stays prepared, not chosen by Telegram language).
+  const locale: Locale = "uk";
   const [inTelegram, setInTelegram] = useState(false);
+  const [systemTheme, setSystemTheme] = useState<ThemeChoice>("light");
+  const [choice, setChoice] = useState<ThemeChoice | null>(null);
+  const pathname = usePathname();
+  // The owner's panel (/admin) follows Telegram; the switch is for customers (client Mini App).
+  const isPanel = pathname.startsWith("/admin");
   useEffect(() => {
     const app = getWebApp();
+    const media = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    const read = (): ThemeChoice => (app ? (app.colorScheme ?? "light") : media?.matches ? "dark" : "light");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync with the external Telegram SDK / browser once
+    setSystemTheme(read());
     if (!app) return;
     app.ready();
     app.expand();
     document.documentElement.dataset.tg = app.colorScheme ?? "light";
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync with the external Telegram SDK once
     setInTelegram(true);
-    if (app.initDataUnsafe?.user?.language_code?.toLowerCase().startsWith("ru")) setLocale("ru");
     const onTheme = () => {
       document.documentElement.dataset.tg = app.colorScheme ?? "light";
+      setSystemTheme(read());
     };
     app.onEvent?.("themeChanged", onTheme);
     return () => app.offEvent?.("themeChanged", onTheme);
   }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the saved choice lives in the browser
+    setChoice(isPanel ? null : storedTheme());
+  }, [isPanel]);
+  useEffect(() => applyTheme(choice), [choice]);
+  const theme = choice ?? systemTheme;
+  const toggleTheme = useCallback(() => {
+    const next: ThemeChoice = theme === "dark" ? "light" : "dark";
+    saveTheme(next);
+    setChoice(next);
+  }, [theme]);
 
   const settingsQuery = useFetch<{ settings: PublicSettings }>(`/api/storefront/settings?locale=${locale}`);
   const settings = settingsQuery.data?.settings ?? null;
@@ -64,8 +89,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   }, [settings?.brand]);
 
   const value = useMemo<AppApi>(
-    () => ({ locale, t: (k) => translate(locale, k), inTelegram, settings, settingsError, reloadSettings: loadSettings }),
-    [locale, inTelegram, settings, settingsError, loadSettings],
+    () => ({ locale, theme, toggleTheme, t: (k) => translate(locale, k), inTelegram, settings, settingsError, reloadSettings: loadSettings }),
+    [locale, theme, toggleTheme, inTelegram, settings, settingsError, loadSettings],
   );
   return (
     <AppContext.Provider value={value}>

@@ -14,8 +14,8 @@ import { parseInput } from "@/server/validation";
  * - Processing is asynchronous: NOT_REQUESTED → PENDING → PROCESSING → DONE | FAILED,
  *   with automatic retries (PENDING again with backoff) until MAX_ATTEMPTS.
  * - Customers see the processed version only after the owner APPROVES it; otherwise the original.
- * - Background removal (D-002) runs on our own server: new uploads are queued automatically when it
- *   can run here; the worker (src/server/jobs/photo-processor.ts) does the work in the background.
+ * - Processing (D-002) runs on our own server: background removal + light/sharpness. New uploads are
+ *   queued automatically when it can run here; the worker (src/server/jobs/photo-processor.ts) does it.
  * Upload to S3 happens in the owner Mini App (stage 6B).
  */
 export const MAX_PROCESSING_ATTEMPTS = 5;
@@ -32,7 +32,9 @@ const assetInput = z.object({
 
 export const registerPhotoInput = z.object({ productId: z.uuid(), asset: assetInput });
 
-const BACKGROUND_REMOVAL = { operations: ["REMOVE_BACKGROUND"], background: null };
+/** Owner 30.11.2026 (D-002): every photo gets the background removed and light/sharpness improved, one approval. */
+export const STANDARD_PROCESSING = ["REMOVE_BACKGROUND", "ENHANCE"] as const;
+const STANDARD_OPERATIONS = { operations: [...STANDARD_PROCESSING], background: null };
 /** HEIC (iPhone) cannot be decoded on the server; such photos are shown as uploaded. */
 const processable = (mimeType: string) => mimeType !== "image/heic";
 
@@ -54,7 +56,7 @@ export async function registerProductPhoto(actor: Actor, raw: z.input<typeof reg
         productId: input.productId, originalAssetId: asset.id, sortOrder: (last?.sortOrder ?? -1) + 1,
         isCover: hasCover === 0, createdById: actorId(actor),
         ...(autoProcess
-          ? { processingStatus: "PENDING" as const, processingOperations: BACKGROUND_REMOVAL, nextAttemptAt: opts.now ?? new Date() }
+          ? { processingStatus: "PENDING" as const, processingOperations: STANDARD_OPERATIONS, nextAttemptAt: opts.now ?? new Date() }
           : {}),
       },
     });

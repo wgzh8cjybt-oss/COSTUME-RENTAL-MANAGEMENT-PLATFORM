@@ -10,6 +10,9 @@ export const IconSearch = ({ className }: P) => svg(<><circle cx="11" cy="11" r=
 export const IconBag = ({ className }: P) => svg(<><path d="M6 7h12l-1 13H7L6 7Z" /><path d="M9 7a3 3 0 0 1 6 0" /></>, className);
 export const IconGrid = ({ className }: P) => svg(<><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></>, className);
 export const IconList = ({ className }: P) => svg(<><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" /></>, className);
+export const IconSun = ({ className }: P) =>
+  svg(<><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></>, className);
+export const IconMoon = ({ className }: P) => svg(<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />, className);
 export const IconInfo = ({ className }: P) => svg(<><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></>, className);
 export const IconChevronLeft = ({ className }: P) => svg(<path d="m15 6-6 6 6 6" />, className);
 export const IconChevronRight = ({ className }: P) => svg(<path d="m9 6 6 6-6 6" />, className);

@@ -10,7 +10,7 @@ import type { ImageProcessingService } from "./types";
  * less than MIN_MEMORY_BYTES the feature says "low-memory" instead of failing on every photo.
  */
 export const BIREFNET_MODEL_FILE = "birefnet-general-lite.onnx";
-export const BIREFNET_PROVIDER = "BiRefNet-general-lite (rembg, MIT) · onnxruntime-node";
+export const BIREFNET_PROVIDER = "BiRefNet-general-lite (rembg, MIT) + світло/різкість (sharp) · onnxruntime-node";
 export const MIN_MEMORY_BYTES = 7 * 1024 ** 3;
 
 export function birefnetModelPath(): string {
