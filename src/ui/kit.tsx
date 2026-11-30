@@ -6,6 +6,7 @@ import { forwardRef, useEffect } from "react";
 import { useApp, useTelegramBack } from "@/client/app-context";
 import { useCart } from "@/client/cart";
 import { haptic } from "@/client/telegram";
+import { BrandBar } from "./brand";
 import { IconAlert, IconBag, IconGrid, IconInfo, IconList, IconMask, IconMoon, IconSun, IconX } from "./icons";
 
 export function cx(...parts: Array<string | false | null | undefined>) {
@@ -285,12 +286,27 @@ export function ThemeToggle({ className, onBrand }: { className?: string; onBran
   );
 }
 
-/** Screen shell: title, optional back (Telegram BackButton inside Telegram), tab bar. */
+/**
+ * The brand name for the wordmark: the owner's setting, otherwise the brand of the banners. A name like
+ * «Агентство «Святкове сяйво»» shows only the part in quotes, as on the banners («Sviatkove Siaivo»).
+ */
+export function useBrandName(): string {
+  const { settings } = useApp();
+  const name = settings?.brand?.trim() || "Святкове сяйво";
+  return name.match(/«([^»]+)»/)?.[1]?.trim() || name;
+}
+
+/**
+ * Screen shell: the brand line on top (mask logo + name in the corner, «день / ніч» switch, D-067), the
+ * title, optional back (Telegram BackButton inside Telegram), tab bar.
+ */
 export function Screen({ title, back, children, tabs = true }: { title?: string; back?: boolean; children: React.ReactNode; tabs?: boolean }) {
   const { inTelegram } = useApp();
+  const brand = useBrandName();
   useTelegramBack(Boolean(back));
   return (
-    <div className={cx("mx-auto min-h-dvh max-w-xl bg-surface px-4 pt-4", tabs ? "pb-28" : "pb-6")}>
+    <div className={cx("mx-auto min-h-dvh max-w-xl bg-surface px-4 pt-3", tabs ? "pb-28" : "pb-6")}>
+      <BrandBar name={brand} right={<ThemeToggle />} />
       {title && (
         <header className="mb-4 flex items-center gap-2">
           {back && !inTelegram && (
@@ -298,8 +314,7 @@ export function Screen({ title, back, children, tabs = true }: { title?: string;
               <span aria-hidden="true">‹</span>
             </button>
           )}
-          <h1 className="text-[22px] font-bold leading-tight">{title}</h1>
-          <ThemeToggle className="ml-auto" />
+          <h1 className="font-display text-[24px] font-bold leading-tight">{title}</h1>
         </header>
       )}
       {children}

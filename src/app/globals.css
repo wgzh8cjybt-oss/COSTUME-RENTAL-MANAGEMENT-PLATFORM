@@ -1,20 +1,20 @@
 @import "tailwindcss";
 
 /*
- * Design tokens. Inside Telegram the official SDK sets --tg-theme-* variables, so the app follows
- * the user's light / dark theme; the brand accent stays purple (stage 3, owner's choice).
- * Outside Telegram (browser preview) the fallbacks below are used.
+ * Design tokens. Brand palette of «Святкове сяйво» (D-067): our own colours in light and dark, the dark
+ * one is the night sky of the owner's banners. Telegram decides only light / dark (or the customer's
+ * ☀️/🌙 choice, D-065) — its theme colours are not used, so the app looks the same for everyone.
  */
 :root {
   --brand: #7c3aed;
   --brand-strong: #6d28d9;
-  --c-bg: var(--tg-theme-bg-color, #ffffff);
-  --c-surface: var(--tg-theme-secondary-bg-color, #f4f2f9);
-  --c-section: var(--tg-theme-section-bg-color, #ffffff);
-  --c-text: var(--tg-theme-text-color, #16141d);
-  --c-hint: var(--tg-theme-hint-color, #6f6a80);
-  --c-link: var(--tg-theme-link-color, var(--brand));
-  --c-danger: var(--tg-theme-destructive-text-color, #d92d20);
+  --c-bg: #ffffff;
+  --c-surface: #f4f2f9;
+  --c-section: #ffffff;
+  --c-text: #16141d;
+  --c-hint: #6f6a80;
+  --c-link: var(--brand);
+  --c-danger: #d92d20;
   --c-ok: #15803d;
   --c-warn: #b45309;
   --c-line: color-mix(in srgb, var(--c-hint) 22%, transparent);
@@ -24,23 +24,32 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-tg]) {
-    --c-bg: #121019;
-    --c-surface: #1c1926;
-    --c-section: #1c1926;
-    --c-text: #f3f1fa;
-    --c-hint: #9d97b3;
-    --c-link: #b794ff;
+  :root:not([data-scheme]) {
+    --c-bg: #120b2a;
+    --c-surface: #0d0822;
+    --c-section: #1b1240;
+    --c-text: #f4f0ff;
+    --c-hint: #a89fc9;
+    --c-link: #c4b5fd;
+    --c-danger: #f87171;
     --c-ok: #4ade80;
     --c-warn: #fbbf24;
-    --c-accent-soft: color-mix(in srgb, var(--brand) 28%, transparent);
+    --c-accent-soft: color-mix(in srgb, var(--brand) 30%, transparent);
     color-scheme: dark;
   }
 }
-:root[data-tg="dark"] {
+/* Same colours as src/client/theme.ts (Telegram header and bars). */
+:root[data-scheme="dark"] {
+  --c-bg: #120b2a;
+  --c-surface: #0d0822;
+  --c-section: #1b1240;
+  --c-text: #f4f0ff;
+  --c-hint: #a89fc9;
+  --c-link: #c4b5fd;
+  --c-danger: #f87171;
   --c-ok: #4ade80;
   --c-warn: #fbbf24;
-  --c-accent-soft: color-mix(in srgb, var(--brand) 28%, transparent);
+  --c-accent-soft: color-mix(in srgb, var(--brand) 30%, transparent);
   color-scheme: dark;
 }
 
@@ -59,6 +68,8 @@
   --color-accent-strong: var(--brand-strong);
   --color-accent-soft: var(--c-accent-soft);
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* Brand display font (titles, the wordmark): Montserrat, self-hosted, with Cyrillic (D-067). */
+  --font-display: "Montserrat Variable", ui-sans-serif, system-ui, sans-serif;
 }
 
 html,
@@ -92,37 +103,6 @@ body {
     linear-gradient(45deg, transparent 75%, #e6e6ec 75%), linear-gradient(-45deg, transparent 75%, #e6e6ec 75%);
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
-}
-
-/*
- * «День / ніч» chosen by the customer (D-065): wins over Telegram's theme. Same colours as
- * src/client/theme.ts (Telegram header and bars).
- */
-:root[data-theme="light"] {
-  --c-bg: #ffffff;
-  --c-surface: #f4f2f9;
-  --c-section: #ffffff;
-  --c-text: #16141d;
-  --c-hint: #6f6a80;
-  --c-link: var(--brand);
-  --c-danger: #d92d20;
-  --c-ok: #15803d;
-  --c-warn: #b45309;
-  --c-accent-soft: color-mix(in srgb, var(--brand) 13%, transparent);
-  color-scheme: light;
-}
-:root[data-theme="dark"] {
-  --c-bg: #17141f;
-  --c-surface: #121019;
-  --c-section: #1f1b2b;
-  --c-text: #f3f1fa;
-  --c-hint: #9d97b3;
-  --c-link: #b794ff;
-  --c-danger: #f87171;
-  --c-ok: #4ade80;
-  --c-warn: #fbbf24;
-  --c-accent-soft: color-mix(in srgb, var(--brand) 28%, transparent);
-  color-scheme: dark;
 }
 
 /* Checkout details panel slides up (D-066). */

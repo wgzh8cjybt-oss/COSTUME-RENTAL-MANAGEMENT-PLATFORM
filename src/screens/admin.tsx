@@ -13,7 +13,8 @@ import { useFetch } from "@/client/use-fetch";
 import { confirmDialog, haptic } from "@/client/telegram";
 import type { MessageKey } from "@/i18n/dictionaries";
 import { IconBag, IconContacts, IconList, IconSettings, IconUsers } from "@/ui/icons";
-import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, Notice, Row, Section, Skeleton, TextArea, TextInput, cx } from "@/ui/kit";
+import { BrandBar } from "@/ui/brand";
+import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, Notice, Row, Section, Skeleton, TextArea, TextInput, cx, useBrandName } from "@/ui/kit";
 import { Photo } from "@/ui/photo";
 import { BookingStatusBadge, DepositBadge, PaymentBadge } from "@/ui/status";
 import { AccessDenied, BusinessSettings, LoginForm, type Me, OrderActions, type PanelBooking, ProfileCard, roleLabel, TeamBody } from "./admin-panel";
@@ -42,6 +43,7 @@ function errorMessage(e: ApiError | null | undefined, t: (k: MessageKey) => stri
 
 export function AdminShell({ title, back, children }: { title: string; back?: boolean; children: React.ReactNode }) {
   const { inTelegram } = useApp();
+  const brand = useBrandName();
   const pathname = usePathname();
   useTelegramBack(Boolean(back));
   const me = useFetch<Me>(inTelegram ? "/api/admin/me" : null);
@@ -71,12 +73,14 @@ export function AdminShell({ title, back, children }: { title: string; back?: bo
   return (
     <ReloadMeContext.Provider value={me.reload}>
     <MeContext.Provider value={me.error ? null : (me.data ?? null)}>
-      <div className="mx-auto min-h-dvh max-w-xl bg-surface px-4 pb-28 pt-4">
+      <div className="mx-auto min-h-dvh max-w-xl bg-surface px-4 pb-28 pt-3">
+        <BrandBar
+          name={brand}
+          label="Панель"
+          right={showNav && me.data ? <span className="max-w-[45%] truncate text-right text-xs text-hint">{me.data.staff.name} · {roleLabel(me.data.staff.role, me.data.staff.permissions)}</span> : undefined}
+        />
         <header className="mb-4">
-          <p className="text-xs font-medium uppercase tracking-wide text-accent">
-            Панель{showNav && me.data ? ` · ${me.data.staff.name} · ${roleLabel(me.data.staff.role, me.data.staff.permissions)}` : ""}
-          </p>
-          <h1 className="text-[22px] font-bold leading-tight">{me.error?.code === "FORBIDDEN" ? "Вхід" : title}</h1>
+          <h1 className="font-display text-[24px] font-bold leading-tight">{me.error?.code === "FORBIDDEN" ? "Вхід" : title}</h1>
         </header>
         {body}
         {showNav && (

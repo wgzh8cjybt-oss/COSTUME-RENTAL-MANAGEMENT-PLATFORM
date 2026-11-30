@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { translate, type Locale, type MessageKey } from "@/i18n/dictionaries";
 import { CartProvider } from "./cart";
 import { getWebApp } from "./telegram";
-import { applyTheme, saveTheme, storedTheme, type ThemeChoice } from "./theme";
+import { applyScheme, saveTheme, storedTheme, type ThemeChoice } from "./theme";
 import { useFetch } from "./use-fetch";
 
 export type PublicSettings = {
@@ -53,12 +53,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     if (!app) return;
     app.ready();
     app.expand();
-    document.documentElement.dataset.tg = app.colorScheme ?? "light";
     setInTelegram(true);
-    const onTheme = () => {
-      document.documentElement.dataset.tg = app.colorScheme ?? "light";
-      setSystemTheme(read());
-    };
+    const onTheme = () => setSystemTheme(read());
     app.onEvent?.("themeChanged", onTheme);
     return () => app.offEvent?.("themeChanged", onTheme);
   }, []);
@@ -67,8 +63,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the saved choice lives in the browser
     setChoice(isPanel ? null : storedTheme());
   }, [isPanel]);
-  useEffect(() => applyTheme(choice), [choice]);
   const theme = choice ?? systemTheme;
+  useEffect(() => applyScheme(theme), [theme]);
   const toggleTheme = useCallback(() => {
     const next: ThemeChoice = theme === "dark" ? "light" : "dark";
     saveTheme(next);

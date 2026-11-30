@@ -6,7 +6,8 @@ import { useApp } from "@/client/app-context";
 import { formatMoney, pick } from "@/client/format";
 import { useFetch } from "@/client/use-fetch";
 import { IconSearch } from "@/ui/icons";
-import { Chip, EmptyState, ErrorState, Screen, Skeleton, TextInput, ThemeToggle } from "@/ui/kit";
+import { NightScene } from "@/ui/brand";
+import { Chip, EmptyState, ErrorState, Screen, Skeleton, TextInput } from "@/ui/kit";
 import { Photo } from "@/ui/photo";
 
 type Category = { id: string; slug: string; name: unknown };
@@ -15,7 +16,7 @@ type ProductCard = {
 };
 
 export function CatalogScreen() {
-  const { t, locale, settings } = useApp();
+  const { t, locale } = useApp();
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
   const [category, setCategory] = useState<string | null>(null);
@@ -39,15 +40,14 @@ export function CatalogScreen() {
 
   return (
     <Screen>
-      <div className="mb-4 rounded-[28px] bg-gradient-to-br from-[#7c3aed] to-[#a855f7] p-5 text-white shadow-[0_16px_40px_-20px_#7c3aed]">
-        <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm opacity-90">{settings?.brand ?? t("app.title")}</p>
-            <h1 className="mt-1 text-[24px] font-bold leading-tight">{t("catalog.hello")}</h1>
-          </div>
-          <ThemeToggle onBrand />
+      {/* Night sky of the owner's banners: stars, moon, the glowing mask and a castle (D-067). */}
+      <div className="relative mb-4 overflow-hidden rounded-[28px] bg-[radial-gradient(120%_90%_at_85%_10%,#4c1d95_0%,#2a1065_45%,#140a35_100%)] p-5 text-white shadow-[0_18px_44px_-22px_#4c1d95]">
+        <NightScene />
+        <div className="relative">
+          <p className="font-display text-[11px] font-semibold uppercase tracking-[0.2em] text-[#d8ccff]">{t("app.title")}</p>
+          <h1 className="mt-1.5 max-w-[62%] font-display text-[26px] font-bold leading-[1.15] [text-wrap:balance]">{t("catalog.hello")}</h1>
         </div>
-        <div className="relative mt-4">
+        <div className="relative mt-14">
           <IconSearch className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-[#6f6a80]" />
           <TextInput value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("catalog.search")} className="border-0 bg-white pl-11 text-[#16141d]" />
         </div>
