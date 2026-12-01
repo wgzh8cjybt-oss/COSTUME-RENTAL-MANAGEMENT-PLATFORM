@@ -118,7 +118,17 @@ type CustomerCard = {
     marketingConsentAt: string | null; botBlockedAt: string | null; source: string; profileCompletedAt: string | null; createdAt: string;
   };
   groups: Array<{ title: string | null; status: string; joinedAt: string | null; leftAt: string | null }>;
-  bookings: Array<{ id: string; number: string; status: string; startDate: string; endDate: string; pickupAt: string | null; returnAt: string | null; totalDue: number | null }>;
+  bookings: Array<{
+    id: string; number: string; kind: "RENTAL" | "SALE"; status: string; startDate: string; endDate: string; pickupAt: string | null; returnAt: string | null;
+    totalDue: number | null; deliveryMethod: string;
+    /** Nova Poshta orders: the TTN card (D-074). */
+    ttn: { number: string | null; filled: boolean } | null;
+  }>;
+  /** What the customer typed at checkout in the latest order (D-074). */
+  checkout: {
+    number: string; at: string; contactName: string; contactPhone: string; deliveryMethod: string;
+    recipient: { name: string | null; phone: string | null; city: string | null; warehouse: string | null } | null;
+  } | null;
   consentHistory: Array<{ consent: boolean; at: string; via: string | null }>;
 };
 
@@ -141,7 +151,7 @@ function CustomerCardBody({ id }: { id: string }) {
   if (!me.can.customers) return <AccessDenied text="Базу клієнтів бачить власник." />;
   if (res.error) return <ErrorState text={res.error.code === "NOT_FOUND" ? "Клієнта не знайдено або дані видалено на його прохання." : undefined} onRetry={res.reload} />;
   if (!res.data) return <Skeleton className="h-64" />;
-  const { customer: c, groups, bookings, consentHistory } = res.data;
+  const { customer: c, groups, bookings, consentHistory, checkout } = res.data;
   const phone = c.phone ?? c.bookingPhone;
   return (
     <div className="space-y-4">
@@ -156,6 +166,23 @@ function CustomerCardBody({ id }: { id: string }) {
         <Row label="Анкета" value={c.profileCompletedAt ? `заповнена ${formatDate(c.profileCompletedAt)}` : "не заповнена"} />
         <Row label="З нами з" value={formatDate(c.createdAt)} />
       </Card>
+      {checkout && (
+        <Section title="Дані з оформлення">
+          <Card className="space-y-1">
+            <p className="pb-1 text-xs text-hint">Що клієнт указав, натиснувши «Забронювати» / «Купити» ({checkout.number}, {formatDate(checkout.at)}).</p>
+            <Row label="Імʼя" value={checkout.contactName} />
+            <Row label="Телефон" value={<a className="text-link" href={`tel:${checkout.contactPhone}`}>{checkout.contactPhone}</a>} />
+            {checkout.recipient ? (
+              <>
+                <Row label="Отримувач НП" value={[checkout.recipient.name, checkout.recipient.phone].filter(Boolean).join(", ") || "—"} />
+                <Row label="Місто, відділення" value={[checkout.recipient.city, checkout.recipient.warehouse].filter(Boolean).join(", ") || "—"} />
+              </>
+            ) : (
+              <Row label="Отримання" value="самовивіз" />
+            )}
+          </Card>
+        </Section>
+      )}
       <Section title="Розсилка">
         <Card className="space-y-2">
           <Row label="Новини та акції" value={c.marketingConsent ? "підписаний ✅" : "не підписаний"} strong />
@@ -183,16 +210,29 @@ function CustomerCardBody({ id }: { id: string }) {
           <ul className="space-y-3">
             {bookings.map((b) => (
               <li key={b.id}>
-                <Link href={`/admin/orders/${b.id}`} className="block rounded-3xl bg-section p-4 active:scale-[0.99]">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold">{b.number}</span>
-                    <BookingStatusBadge status={b.status} />
-                  </div>
-                  <p className="mt-1 text-sm text-hint">
-                    {b.pickupAt && b.returnAt ? `${formatDateTime(b.pickupAt)} – ${formatDateTime(b.returnAt)}` : `${formatDate(b.startDate)} – ${formatDate(b.endDate)}`}
-                    {b.totalDue != null ? ` · ${formatMoney(b.totalDue)}` : ""}
-                  </p>
-                </Link>
+                <div className="rounded-3xl bg-section p-4">
+                  <Link href={`/admin/orders/${b.id}`} className="block active:opacity-70">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">{b.kind === "SALE" ? "🛍 " : ""}{b.number}</span>
+                      <BookingStatusBadge status={b.status} />
+                    </div>
+                    <p className="mt-1 text-sm text-hint">
+                      {b.kind === "SALE"
+                        ? `купівля · ${b.pickupAt ? formatDateTime(b.pickupAt) : formatDate(b.startDate)}`
+                        : b.pickupAt && b.returnAt ? `${formatDateTime(b.pickupAt)} – ${formatDateTime(b.returnAt)}` : `${formatDate(b.startDate)} – ${formatDate(b.endDate)}`}
+                      {b.totalDue != null ? ` · ${formatMoney(b.totalDue)}` : ""}
+                    </p>
+                  </Link>
+                  {b.ttn && (
+                    // The TTN card of this order, right from the client card (owner 01.12.2026, D-074).
+                    <Link href={`/admin/orders/${b.id}?ttn=1`} className="mt-3 flex items-center justify-between gap-3 rounded-2xl bg-accent-soft px-3 py-2.5 active:opacity-70">
+                      <span className="shrink-0 whitespace-nowrap font-semibold text-accent">📦 Картка ТТН</span>
+                      <span className="text-right text-xs text-hint">
+                        {b.ttn.number ? <span className="font-mono font-semibold text-fg">№ {b.ttn.number}</span> : b.ttn.filled ? "заповнена · номера ще немає" : "заповнити"}
+                      </span>
+                    </Link>
+                  )}
+                </div>
               </li>
             ))}
           </ul>

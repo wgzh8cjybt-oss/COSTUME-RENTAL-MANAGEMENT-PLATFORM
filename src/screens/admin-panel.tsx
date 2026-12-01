@@ -7,7 +7,7 @@ import { useFetch } from "@/client/use-fetch";
 import { confirmDialog, haptic } from "@/client/telegram";
 import { hoursList, notificationLabel } from "@/i18n/notification-labels";
 import { normalizeUaPhone } from "@/lib/phone";
-import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, InfoTip, Notice, Row, Section, Skeleton, TextArea, TextInput, cx } from "@/ui/kit";
+import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, InfoTip, Notice, Row, Section, Sheet, Skeleton, TextArea, TextInput, cx } from "@/ui/kit";
 
 /** Panel building blocks: login, roles, order actions, team, business settings (D-057). */
 
@@ -126,7 +126,7 @@ export type WaybillDraft = {
   sender: WaybillParty;
   recipient: WaybillParty;
   parcel: {
-    description: string; pieces: number; declaredValue: number | null; declaredFrom: "DEPOSIT" | "SALE";
+    description: string; pieces: number; declaredValue: number | null; declaredFrom: "DEPOSIT" | "SALE" | "FORM";
     contents: Array<{ name: string; size: string; quantity: number; units: string[] }>;
     /** Typed when packing (D-072). */
     weightG: number | null; seats: number | null;
@@ -136,7 +136,13 @@ export type WaybillDraft = {
   returnTrip: { sendBy: string; from: WaybillParty; to: WaybillParty } | null;
   waybills: { outbound: string | null; return: string | null };
   missing: string[];
+  /** Typed in the TTN card instead of taken from the order (D-074). */
+  edited: { description: boolean; declaredValue: boolean; payer: boolean; sendDate: boolean };
   api: "NO_KEY" | "KEY_SET_NOT_CONNECTED";
+};
+export type WaybillCardBody = {
+  recipientName: string; recipientPhone: string; city: string; warehouse: string; description: string | null; declaredValue: number | null;
+  payer: "RECIPIENT" | "SENDER" | null; sendDate: string | null; weightG: number | null; seats: number | null;
 };
 
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Date.now()));
@@ -204,6 +210,8 @@ export function OrderActions({ data, onChange }: { data: PanelBooking; onChange:
             ) : null
           }
           form={a.waybill ? <WaybillForm busy={busy} rental={!sale} onSubmit={(direction, number) => act({ type: "waybill", direction, number }, "ТТН збережено.")} /> : null}
+          busy={busy}
+          onSaveCard={a.waybill ? (body) => act({ type: "waybillCard", ...body }, "Картку ТТН збережено.") : undefined}
         />
       )}
       {a.money && <MoneyForm data={data} busy={busy} onSubmit={act} />}
@@ -473,8 +481,146 @@ function ParcelForm({ weightG, seats, busy, onSubmit }: { weightG: number | null
   );
 }
 
-function WaybillSection({ draft: d, number, parcel, form }: { draft: WaybillDraft; number: string; parcel: React.ReactNode; form: React.ReactNode }) {
+/** One line of the TTN cover: a label above, the value (or what is missing) below. */
+function CoverField({ label, value, missing }: { label: string; value: React.ReactNode; missing?: boolean }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-hint">{label}</p>
+      <p className={cx("break-words text-[14px] leading-snug", missing ? "text-warn" : "font-medium")}>{missing ? "не заповнено" : value}</p>
+    </div>
+  );
+}
+
+/**
+ * The TTN card as a waybill «обкладинка» (owner 01.12.2026, D-074): sender and recipient side by side, the
+ * parcel below, the TTN number on top — empty until it is created (by hand now, through the API later).
+ */
+function TtnCover({ d }: { d: WaybillDraft }) {
+  const place = (p: WaybillParty) => [p.city, p.warehouse].filter(Boolean).join(", ");
+  const side = (title: string, p: WaybillParty) => (
+    <div className="min-w-0 space-y-1.5 p-3">
+      <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-accent">{title}</p>
+      <p className={cx("break-words text-[14px] font-semibold leading-snug", !p.name && "font-normal text-warn")}>{p.name ?? "ПІБ не заповнено"}</p>
+      <p className={cx("text-[13px]", !p.phone && "text-warn")}>{p.phone ? phoneText(p.phone) : "телефон не заповнено"}</p>
+      <p className={cx("break-words text-[13px] leading-snug", !(p.city && p.warehouse) && "text-warn")}>{place(p) || "місто й відділення не заповнено"}</p>
+    </div>
+  );
+  return (
+    <div className="overflow-hidden rounded-3xl border border-line bg-bg">
+      <div className="flex items-center justify-between gap-3 bg-accent px-4 py-2.5 text-white">
+        <span className="min-w-0">
+          <span className="block whitespace-nowrap font-display text-[12px] font-bold uppercase tracking-[0.1em]">Експрес-накладна</span>
+          <span className="block text-[11px] opacity-80">Нова Пошта</span>
+        </span>
+        <span className="shrink-0 text-right font-mono text-[13px] font-semibold">{d.waybills.outbound ? `№ ${d.waybills.outbound}` : "№ —"}</span>
+      </div>
+      {!d.waybills.outbound && <p className="border-b border-line px-4 py-1.5 text-[12px] text-hint">Номер з’явиться, коли ТТН буде створено.</p>}
+      <div className="grid grid-cols-2 divide-x divide-line">
+        {side("Відправник", d.sender)}
+        {side("Одержувач", d.recipient)}
+      </div>
+      <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 border-t border-line p-3">
+        <CoverField label="Дата відправки" value={d.sendDate ? formatDate(d.sendDate) : ""} missing={!d.sendDate} />
+        <CoverField label="Платник" value={d.payer ? PAYER[d.payer] : ""} missing={!d.payer} />
+        <CoverField label="Опис" value={d.parcel.description} />
+        <CoverField label="Кількість" value={`${d.parcel.pieces} шт. · посилка`} />
+        <CoverField label="Оголошена вартість" value={d.parcel.declaredValue !== null ? formatMoney(d.parcel.declaredValue) : ""} missing={d.parcel.declaredValue === null} />
+        <CoverField
+          label="Вага · місць"
+          value={d.parcel.weightG !== null && d.parcel.seats !== null ? `${kgText(d.parcel.weightG)} · ${d.parcel.seats}` : ""}
+          missing={d.parcel.weightG === null || d.parcel.seats === null}
+        />
+      </div>
+    </div>
+  );
+}
+
+const uahInput = (kopecks: number | null) => (kopecks === null ? "" : (kopecks / 100).toFixed(kopecks % 100 ? 2 : 0).replace(".", ","));
+
+/**
+ * The form behind «✏️ Заповнити картку ТТН» (D-074): the customer's checkout data and the parcel, prefilled;
+ * what is saved here is what the TTN card shows and what the TTN gets.
+ */
+function WaybillCardForm({ d, busy, onClose, onSave }: { d: WaybillDraft; busy: boolean; onClose: () => void; onSave: (b: WaybillCardBody) => Promise<boolean> }) {
+  const [v, setV] = useState({
+    name: d.recipient.name ?? "", phone: d.recipient.phone ?? "", city: d.recipient.city ?? "", warehouse: d.recipient.warehouse ?? "",
+    sendDate: d.sendDate ?? "", description: d.parcel.description, declared: uahInput(d.parcel.declaredValue), payer: d.payer ?? "",
+    kg: d.parcel.weightG !== null ? String(d.parcel.weightG / 1000).replace(".", ",") : "", seats: d.parcel.seats !== null ? String(d.parcel.seats) : "",
+  });
+  const set = <K extends keyof typeof v>(k: K, value: (typeof v)[K]) => setV((x) => ({ ...x, [k]: value }));
+  const phone = normalizeUaPhone(v.phone);
+  const declared = v.declared.trim() ? kop(v.declared) : null;
+  const grams = v.kg.trim() ? kgToGrams(v.kg) : null;
+  const seats = v.seats.trim() ? Number(v.seats) : null;
+  const errors = {
+    name: v.name.trim().length < 3, phone: !phone, city: v.city.trim().length < 2, warehouse: !v.warehouse.trim(),
+    declared: v.declared.trim() !== "" && !(declared !== null && Number.isFinite(declared) && declared >= 100),
+    kg: v.kg.trim() !== "" && grams === null, seats: v.seats.trim() !== "" && !(Number.isInteger(seats) && seats! >= 1 && seats! <= 100),
+    description: v.description.trim().length > 0 && v.description.trim().length < 2,
+  };
+  const valid = !Object.values(errors).some(Boolean);
+  const save = async () => {
+    const ok = await onSave({
+      recipientName: v.name.trim(), recipientPhone: phone!, city: v.city.trim(), warehouse: v.warehouse.trim(),
+      description: v.description.trim() || null, declaredValue: declared, payer: (v.payer || null) as WaybillCardBody["payer"],
+      sendDate: v.sendDate || null, weightG: grams, seats,
+    });
+    if (ok) onClose();
+  };
+  return (
+    <Sheet
+      open
+      title="Картка ТТН"
+      onClose={onClose}
+      footer={<div className="pb-3"><Button block loading={busy} disabled={!valid} onClick={save}>Зберегти в картку ТТН</Button></div>}
+    >
+      <div className="space-y-4">
+        <p className="text-sm text-hint">Дані клієнта з оформлення вже тут — перевірте й доповніть. Збережене одразу видно в картці ТТН.</p>
+        <section className="space-y-3">
+          <p className="text-[13px] font-semibold uppercase tracking-wide text-hint">Одержувач</p>
+          <Field label="ПІБ" error={errors.name ? "Прізвище та імʼя" : undefined}><TextInput value={v.name} onChange={(e) => set("name", e.target.value)} /></Field>
+          <Field label="Телефон" error={errors.phone ? "Номер у форматі +380…" : undefined}>
+            <TextInput type="tel" inputMode="tel" value={v.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+380 67 123 45 67" />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Місто" error={errors.city ? "Місто" : undefined}><TextInput value={v.city} onChange={(e) => set("city", e.target.value)} /></Field>
+            <Field label="Відділення / поштомат" error={errors.warehouse ? "Відділення" : undefined}><TextInput value={v.warehouse} onChange={(e) => set("warehouse", e.target.value)} /></Field>
+          </div>
+        </section>
+        <section className="space-y-3">
+          <p className="text-[13px] font-semibold uppercase tracking-wide text-hint">Відправлення</p>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Дата відправки"><TextInput type="date" value={v.sendDate} onChange={(e) => set("sendDate", e.target.value)} /></Field>
+            <Field label="Оголошена вартість, грн" error={errors.declared ? "Сума від 1 грн" : undefined}>
+              <TextInput inputMode="decimal" value={v.declared} onChange={(e) => set("declared", e.target.value)} />
+            </Field>
+          </div>
+          <Field label="Опис" error={errors.description ? "Хоча б 2 символи" : undefined}><TextInput value={v.description} onChange={(e) => set("description", e.target.value)} /></Field>
+          <div>
+            <p className="px-1 pb-1.5 text-sm font-medium text-hint">Платник доставки</p>
+            <div className="flex flex-wrap gap-2">
+              {[["RECIPIENT", "Отримувач"], ["SENDER", "Відправник (ви)"]].map(([k, l]) => (
+                <Chip key={k} active={v.payer === k} onClick={() => set("payer", v.payer === k ? "" : k!)}>{l}</Chip>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Вага, кг" error={errors.kg ? "Наприклад 1,5" : undefined}><TextInput inputMode="decimal" value={v.kg} onChange={(e) => set("kg", e.target.value)} placeholder="після пакування" /></Field>
+            <Field label="Місць" error={errors.seats ? "Від 1 до 100" : undefined}><TextInput inputMode="numeric" value={v.seats} onChange={(e) => set("seats", e.target.value)} placeholder="1" /></Field>
+          </div>
+        </section>
+      </div>
+    </Sheet>
+  );
+}
+
+function WaybillSection({ draft: d, number, parcel, form, busy, onSaveCard }: {
+  draft: WaybillDraft; number: string; parcel: React.ReactNode; form: React.ReactNode; busy: boolean;
+  onSaveCard?: (b: WaybillCardBody) => Promise<boolean>;
+}) {
   const [copied, setCopied] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [fields, setFields] = useState(false);
   const rental = d.kind === "RENTAL";
   const copy = (key: string, text: string) => {
     void navigator.clipboard?.writeText(text).then(
@@ -528,10 +674,12 @@ function WaybillSection({ draft: d, number, parcel, form }: { draft: WaybillDraf
 
   return (
     <Section
+      id="ttn"
       title="ТТН Нової Пошти"
       action={
         <InfoTip title="Як створити ТТН">
-          <p><b>Зараз:</b> відкрийте застосунок або бізнес-кабінет Нової Пошти → «Створити відправлення». Натискайте на значення тут — вони копіюються, і вставляйте у відповідні поля.</p>
+          <p><b>Картка ТТН</b> — це дані накладної. Що клієнт вказав при оформленні, вже в ній; «✏️ Заповнити» — перевірити й доповнити (вагу, місця, дату).</p>
+          <p><b>Зараз:</b> відкрийте застосунок або бізнес-кабінет Нової Пошти → «Створити відправлення» і перенесіть дані: «📋 Скопіювати» (усе разом) або поля по одному.</p>
           <p>Після створення впишіть номер ТТН нижче — клієнт отримає його в боті, а замовлення можна позначити «Відправлено».</p>
           <p><b>Після підключення ключа API</b> ТТН створюватиметься тут кнопкою «Створити ТТН» з цих самих даних: ви перевіряєте — і підтверджуєте.</p>
           <p>Вагу й кількість місць упишіть тут після пакування — вони теж потрапляють у дані ТТН.</p>
@@ -539,10 +687,6 @@ function WaybillSection({ draft: d, number, parcel, form }: { draft: WaybillDraf
       }
     >
       <Card className="space-y-3">
-        <div>
-          <Row label="До клієнта" value={d.waybills.outbound ? <span className="font-mono font-semibold">{d.waybills.outbound}</span> : <span className="text-hint">ще немає</span>} />
-          {rental && <Row label="Повернення" value={d.waybills.return ? <span className="font-mono font-semibold">{d.waybills.return}</span> : <span className="text-hint">ще немає</span>} />}
-        </div>
         {unpaid > 0 && (
           <Notice tone="warn">
             Перед відправкою перевірте оплату. Ще не сплачено:{" "}
@@ -552,6 +696,26 @@ function WaybillSection({ draft: d, number, parcel, form }: { draft: WaybillDraf
             .
           </Notice>
         )}
+        <TtnCover d={d} />
+        {rental && (
+          <Row label="ТТН повернення" value={d.waybills.return ? <span className="font-mono font-semibold">{d.waybills.return}</span> : <span className="text-hint">ще немає</span>} />
+        )}
+        <div className="grid grid-cols-2 gap-2">
+          {onSaveCard && <Button onClick={() => setEditing(true)}>✏️ Заповнити</Button>}
+          <Button variant="secondary" className={cx(!onSaveCard && "col-span-2")} onClick={() => copy("all", allText)}>{copied === "all" ? "✓ Скопійовано" : "📋 Скопіювати"}</Button>
+        </div>
+        <Button block disabled>Створити ТТН</Button>
+        <p className="text-xs text-hint">
+          {d.api === "NO_KEY"
+            ? "Номер ТТН створюватиметься тут кнопкою, коли ви підключите ключ API Нової Пошти — з даних цієї картки. Поки що створіть ТТН у застосунку чи кабінеті НП і впишіть номер нижче."
+            : "Ключ API Нової Пошти отримано — підключення в роботі. Поки що створіть ТТН у застосунку чи кабінеті НП і впишіть номер нижче."}
+        </p>
+        {parcel}
+        <button type="button" className="w-full py-1 text-center text-sm font-medium text-accent" onClick={() => setFields((x) => !x)}>
+          {fields ? "Сховати поля для копіювання ▲" : "Поля для копіювання по одному ▼"}
+        </button>
+        {fields && (
+        <>
         <div className="space-y-1">
           <p className="pt-1 text-[13px] font-semibold uppercase tracking-wide text-hint">Відправлення</p>
           <Row label="Дата відправки" value={value("sendDate", d.sendDate ? formatDate(d.sendDate) : null, { empty: "вкажіть «Днів до клієнта» в Налаштуваннях" })} />
@@ -565,12 +729,10 @@ function WaybillSection({ draft: d, number, parcel, form }: { draft: WaybillDraf
             })}
           />
           <Row label="Платник доставки" value={d.payer ? <span className="font-medium">{PAYER[d.payer]}</span> : <span className="text-right text-sm text-warn">{SETTINGS_HINT}</span>} />
-          {parcel ?? (
-            <Row
-              label="Вага, місця"
-              value={d.parcel.weightG !== null && d.parcel.seats !== null ? `${kgText(d.parcel.weightG)} · ${d.parcel.seats}` : <span className="text-sm text-hint">при пакуванні</span>}
-            />
-          )}
+          <Row
+            label="Вага, місця"
+            value={d.parcel.weightG !== null && d.parcel.seats !== null ? `${kgText(d.parcel.weightG)} · ${d.parcel.seats}` : <span className="text-sm text-hint">при пакуванні</span>}
+          />
         </div>
         <div className="space-y-1 border-t border-line pt-2">
           <p className="pt-1 text-[13px] font-semibold uppercase tracking-wide text-hint">Отримувач</p>
@@ -594,15 +756,11 @@ function WaybillSection({ draft: d, number, parcel, form }: { draft: WaybillDraf
             <Row label="Куди" value={[d.returnTrip.to.city, d.returnTrip.to.warehouse].some(Boolean) ? <span className="text-right">{[d.returnTrip.to.city, d.returnTrip.to.warehouse].filter(Boolean).join(", ")}</span> : <span className="text-right text-sm text-warn">{SETTINGS_HINT}</span>} />
           </div>
         )}
-        <Button variant="secondary" block onClick={() => copy("all", allText)}>{copied === "all" ? "✓ Скопійовано" : "📋 Скопіювати всі дані"}</Button>
-        <Button block disabled>Створити ТТН</Button>
-        <p className="text-xs text-hint">
-          {d.api === "NO_KEY"
-            ? "Кнопка запрацює після підключення ключа API Нової Пошти. Поки що створіть ТТН у застосунку чи кабінеті НП і впишіть номер нижче."
-            : "Ключ API Нової Пошти отримано — підключення в роботі. Поки що створіть ТТН у застосунку чи кабінеті НП і впишіть номер нижче."}
-        </p>
+        </>
+        )}
       </Card>
       {form}
+      {editing && onSaveCard && <WaybillCardForm d={d} busy={busy} onClose={() => setEditing(false)} onSave={onSaveCard} />}
     </Section>
   );
 }

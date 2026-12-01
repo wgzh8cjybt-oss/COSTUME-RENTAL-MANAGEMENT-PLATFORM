@@ -8,6 +8,10 @@ import { lockBooking } from "./ledger";
 import { notifyCustomer, Template } from "./notifications";
 import { randomUUID } from "node:crypto";
 import { parseInput } from "@/server/validation";
+import { isLocalDate, kyivDateOf, localDateToDb } from "@/lib/dates";
+import { normalizeUaPhone } from "@/lib/phone";
+import { getSettings } from "./settings";
+import { waybillDefaults } from "./waybill-draft";
 
 /**
  * Nova Poshta waybills (TTN) entered manually (SPEC §12). Creating waybills through the
@@ -87,6 +91,92 @@ export async function setParcelDetails(actor: Actor, raw: z.input<typeof setParc
     await tx.delivery.update({ where: { id: delivery.id }, data: { parcelWeightG: input.weightG, parcelSeats: input.seats } });
     await audit(tx, actor, "delivery.parcel", { type: "Booking", id: input.bookingId }, {
       weightG: input.weightG, seats: input.seats, before: { weightG: delivery.parcelWeightG, seats: delivery.parcelSeats },
+    });
+    return { changed: true };
+  });
+}
+
+export const waybillCardInput = z.object({
+  bookingId: z.uuid(),
+  recipientName: z.string().trim().min(3).max(120),
+  recipientPhone: z.string().trim().min(9).max(30),
+  city: z.string().trim().min(2).max(80),
+  warehouse: z.string().trim().min(1).max(200),
+  /** Empty = «Карнавальний костюм(и)» from the order. */
+  description: z.string().trim().max(120).nullable().optional(),
+  /** Kopecks; null = the deposit (rental) or the price (purchase). */
+  declaredValue: z.int().min(100).max(100_000_000).nullable().optional(),
+  /** Null = the owner's setting. */
+  payer: z.enum(["RECIPIENT", "SENDER"]).nullable().optional(),
+  /** YYYY-MM-DD; null = the rental start minus days in transit. */
+  sendDate: z.string().refine(isLocalDate, "YYYY-MM-DD").nullable().optional(),
+  weightG: z.int().min(10).max(1_000_000).nullable().optional(),
+  seats: z.int().min(1).max(100).nullable().optional(),
+});
+
+/**
+ * The TTN card of an order (D-074, owner 01.12.2026): staff check and complete what the customer typed at
+ * checkout («Ваші дані») and the parcel details; everything saved here is what the TTN gets — copied into
+ * the Nova Poshta app now, sent through the API once the key is connected. Only open Nova Poshta orders.
+ * A value equal to what the order and the settings give is stored as «not typed», so it keeps following
+ * the order. Recipient changes are the order's delivery data (one source); every change is audited.
+ */
+export async function saveWaybillCard(actor: Actor, raw: z.input<typeof waybillCardInput>, opts: { now?: Date } = {}) {
+  const input = parseInput(waybillCardInput, raw);
+  await authorize(actor, Permission.BOOKINGS_MANAGE, "delivery.waybill_card");
+  const phone = normalizeUaPhone(input.recipientPhone);
+  if (!phone) throw new DomainError("VALIDATION", "Recipient phone must be a Ukrainian number", { field: "recipientPhone" });
+  if (input.sendDate && input.sendDate < kyivDateOf(opts.now ?? new Date())) {
+    throw new DomainError("VALIDATION", "The send date is in the past", { field: "sendDate" });
+  }
+  const settings = await getSettings();
+  return withTransaction(async (tx) => {
+    const booking = await lockBooking(tx, input.bookingId);
+    if (booking.status === "CANCELLED" || booking.status === "COMPLETED") throw new DomainError("CONFLICT", "The order is closed");
+    const full = await tx.booking.findUniqueOrThrow({
+      where: { id: input.bookingId },
+      select: { kind: true, startDate: true, depositAmount: true, saleAmount: true, items: { where: { isActive: true }, select: { quantity: true } } },
+    });
+    const delivery = await tx.delivery.findUnique({ where: { bookingId: input.bookingId } });
+    if (!delivery) throw new DomainError("NOT_FOUND", "Delivery not found");
+    if (delivery.method !== "NOVA_POSHTA") throw new DomainError("NOT_ALLOWED_FOR_METHOD", "Only Nova Poshta orders have a TTN card");
+    const def = waybillDefaults(full, settings.novaPoshta);
+    const typed = <T>(value: T | null | undefined, fallback: T | null): T | null =>
+      value === undefined || value === null || value === "" || value === fallback ? null : value;
+    const next = {
+      recipientName: input.recipientName,
+      recipientPhone: phone,
+      city: input.city,
+      warehouse: input.warehouse,
+      waybillDescription: typed(input.description, def.description),
+      waybillDeclaredValue: typed(input.declaredValue, def.declaredValue),
+      waybillPayer: typed(input.payer, def.payer),
+      waybillSendDate: typed(input.sendDate, def.sendDate),
+      parcelWeightG: input.weightG === undefined ? delivery.parcelWeightG : input.weightG,
+      parcelSeats: input.seats === undefined ? delivery.parcelSeats : input.seats,
+    };
+    const before = {
+      recipientName: delivery.recipientName, recipientPhone: delivery.recipientPhone, city: delivery.city, warehouse: delivery.warehouse,
+      waybillDescription: delivery.waybillDescription, waybillDeclaredValue: delivery.waybillDeclaredValue, waybillPayer: delivery.waybillPayer,
+      waybillSendDate: delivery.waybillSendDate ? delivery.waybillSendDate.toISOString().slice(0, 10) : null,
+      parcelWeightG: delivery.parcelWeightG, parcelSeats: delivery.parcelSeats,
+    };
+    const changed = (Object.keys(next) as Array<keyof typeof next>).filter((k) => next[k] !== before[k]);
+    if (changed.length === 0) return { changed: false };
+    await tx.delivery.update({
+      where: { id: delivery.id },
+      data: {
+        ...next,
+        waybillSendDate: next.waybillSendDate ? localDateToDb(next.waybillSendDate) : null,
+        // Nova Poshta references belong to the old city / branch: the API looks them up again.
+        ...(next.city !== before.city ? { cityRef: null } : {}),
+        ...(next.city !== before.city || next.warehouse !== before.warehouse ? { warehouseRef: null } : {}),
+      },
+    });
+    await audit(tx, actor, "delivery.waybill_card", { type: "Booking", id: input.bookingId }, {
+      changed,
+      before: Object.fromEntries(changed.map((k) => [k, before[k]])),
+      after: Object.fromEntries(changed.map((k) => [k, next[k]])),
     });
     return { changed: true };
   });

@@ -10,6 +10,7 @@ import { DomainError } from "@/server/errors";
 import { getStorage, type ObjectStorage } from "@/server/integrations/storage";
 import { parseInput } from "@/server/validation";
 import { audit } from "./audit";
+import { quantityPricesInput } from "./catalog";
 import { registerPhotoInTx } from "./media";
 
 /**
@@ -295,4 +296,53 @@ async function renameStarterCollections() {
       await audit(tx, SYSTEM_ACTOR, "collection.update", { type: "Collection", id: c.id }, { name: r.to, starter: true });
     });
   }
+}
+
+/**
+ * Prices the owner gave in the chat (D-074; the owner chose «пришлю цены — заполни сам»). Each sheet is filled
+ * into the drafts once, only into what is still empty — whatever the owner typed in the panel always wins.
+ * A sheet waits (is not marked done) until all its costumes are in the catalog. Nothing is published here:
+ * a costume still needs a deposit and units, and the owner publishes it.
+ */
+type PriceEntry = {
+  sku: string; dayPrice?: number; deposit?: number; salePrice?: number;
+  /** «Чим більше — тим вигідніше» (D-060): total price per day for N of this costume. */
+  quantityPrices?: Array<{ quantity: number; dayPrice: number }>;
+};
+export const OWNER_PRICE_SHEETS: ReadonlyArray<{ id: string; source: string; entries: PriceEntry[] }> = [
+  {
+    id: "2026-12-01-mouse",
+    source: "пост @orenda_kostumiv (фото 15 з 35) — власник 01.12.2026: «Да»",
+    entries: [{
+      sku: "INF-MOUSE-01", dayPrice: 50_000,
+      quantityPrices: [{ quantity: 2, dayPrice: 90_000 }, { quantity: 3, dayPrice: 120_000 }, { quantity: 4, dayPrice: 140_000 }],
+    }],
+  },
+];
+
+export async function applyOwnerPriceSheets() {
+  const db = getPrisma();
+  const filled: string[] = [];
+  for (const sheet of OWNER_PRICE_SHEETS) {
+    const skus = sheet.entries.map((e) => e.sku);
+    if ((await db.product.count({ where: { sku: { in: skus } } })) !== skus.length) continue; // not all there yet
+    if (!(await claimOnce(`catalog.owner_prices:${sheet.id}`, { entries: sheet.entries.length }))) continue;
+    for (const e of sheet.entries) {
+      const p = await db.product.findUniqueOrThrow({ where: { sku: e.sku } });
+      const data: { dayPrice?: number; deposit?: number; salePrice?: number; quantityPrices?: Array<{ quantity: number; dayPrice: number }> } = {};
+      if (e.dayPrice !== undefined && p.dayPrice === null) data.dayPrice = e.dayPrice;
+      if (e.deposit !== undefined && p.deposit === null) data.deposit = e.deposit;
+      if (e.salePrice !== undefined && p.salePrice === null) data.salePrice = e.salePrice;
+      if (e.quantityPrices && Array.isArray(p.quantityPrices) && p.quantityPrices.length === 0) {
+        data.quantityPrices = parseInput(quantityPricesInput, e.quantityPrices);
+      }
+      if (Object.keys(data).length === 0) continue;
+      await withTransaction(async (tx) => {
+        await tx.product.update({ where: { id: p.id }, data });
+        await audit(tx, SYSTEM_ACTOR, "catalog.owner_prices", { type: "Product", id: p.id }, { sheet: sheet.id, source: sheet.source, ...data });
+      });
+      filled.push(e.sku);
+    }
+  }
+  return { filled };
 }

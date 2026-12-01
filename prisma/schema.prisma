@@ -869,6 +869,12 @@ model Delivery {
   /// Nova Poshta parcel, entered by whoever packs it (D-072): weight in grams and number of seats (places).
   parcelWeightG      Int?
   parcelSeats        Int?
+  /// The TTN card (D-074): what staff typed for the waybill. Null = taken from the order and the settings.
+  waybillDescription   String?
+  /// Kopecks.
+  waybillDeclaredValue Int?
+  waybillPayer         WaybillPayer?
+  waybillSendDate      DateTime?     @db.Date
   shippedAt          DateTime?           @db.Timestamptz(3)
   deliveredAt        DateTime?           @db.Timestamptz(3)
   handedOverAt       DateTime?           @db.Timestamptz(3)
@@ -877,6 +883,12 @@ model Delivery {
   createdAt          DateTime            @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime            @updatedAt @db.Timestamptz(3)
   waybills           NovaPoshtaWaybill[]
+}
+
+/// Who pays Nova Poshta for a parcel (D-069, D-074).
+enum WaybillPayer {
+  RECIPIENT
+  SENDER
 }
 
 model NovaPoshtaWaybill {

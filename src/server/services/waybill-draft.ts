@@ -30,7 +30,8 @@ export type WaybillDraft = {
     contents: Array<{ name: string; size: string; quantity: number; units: string[] }>;
     /** Declared value in kopecks: the deposit of a rental (what the costumes are worth to us), the price of a purchase. */
     declaredValue: number | null;
-    declaredFrom: "DEPOSIT" | "SALE";
+    /** Where it came from; FORM = typed in the TTN card (D-074). */
+    declaredFrom: "DEPOSIT" | "SALE" | "FORM";
     /** Typed by whoever packs the parcel (D-072); null until then. */
     weightG: number | null;
     seats: number | null;
@@ -42,6 +43,8 @@ export type WaybillDraft = {
   returnTrip: { sendBy: LocalDate; from: WaybillParty; to: WaybillParty } | null;
   waybills: { outbound: string | null; return: string | null };
   missing: WaybillField[];
+  /** Fields typed in the TTN card instead of taken from the order and the settings (D-074). */
+  edited: { description: boolean; declaredValue: boolean; payer: boolean; sendDate: boolean };
   api: NovaPoshtaApiStatus;
 };
 
@@ -62,9 +65,29 @@ type DraftBooking = {
   delivery: {
     recipientName: string | null; recipientPhone: string | null; city: string | null; warehouse: string | null;
     parcelWeightG?: number | null; parcelSeats?: number | null;
+    waybillDescription?: string | null; waybillDeclaredValue?: number | null; waybillPayer?: "RECIPIENT" | "SENDER" | null; waybillSendDate?: Date | null;
     waybills: Array<{ direction: string; number: string }>;
   } | null;
 };
+
+/**
+ * What the TTN card holds when nobody typed anything (D-069): the description from the number of costumes,
+ * the deposit (rental) or the price (purchase) as declared value, the owner's payer, the send date from the
+ * days in transit. The TTN card form stores only what differs from these (D-074).
+ */
+export function waybillDefaults(
+  b: Pick<DraftBooking, "kind" | "startDate" | "depositAmount" | "saleAmount"> & { items: Array<{ quantity: number }> },
+  np: BusinessSettings["novaPoshta"],
+) {
+  const pieces = b.items.reduce((n, i) => n + i.quantity, 0);
+  const declared = b.kind === "SALE" ? b.saleAmount : b.depositAmount;
+  return {
+    description: pieces > 1 ? "Карнавальні костюми" : "Карнавальний костюм",
+    declaredValue: declared > 0 ? declared : null,
+    payer: np.payer,
+    sendDate: np.outboundTransitDays === null ? null : addDays(localDate(b.startDate), -np.outboundTransitDays),
+  };
+}
 
 const localDate = (d: Date): LocalDate => d.toISOString().slice(0, 10);
 const nameOf = (name: unknown) => (name && typeof name === "object" ? ((name as { uk?: string }).uk ?? "") : String(name ?? ""));
@@ -85,25 +108,32 @@ export function buildWaybillDraft(
   };
   const pieces = b.items.reduce((n, i) => n + i.quantity, 0);
   const sale = b.kind === "SALE";
-  const declaredValue = sale ? b.saleAmount : b.depositAmount;
-  const sendDate = np.outboundTransitDays === null ? null : addDays(localDate(b.startDate), -np.outboundTransitDays);
+  const def = waybillDefaults(b, np);
+  // What staff typed in the TTN card wins over the defaults (D-074).
+  const edited = {
+    description: Boolean(d?.waybillDescription),
+    declaredValue: d?.waybillDeclaredValue != null,
+    payer: Boolean(d?.waybillPayer),
+    sendDate: Boolean(d?.waybillSendDate),
+  };
   const draft: WaybillDraft = {
     kind: b.kind,
-    sendDate,
+    sendDate: d?.waybillSendDate ? localDate(d.waybillSendDate) : def.sendDate,
     sender,
     recipient,
     parcel: {
-      description: pieces > 1 ? "Карнавальні костюми" : "Карнавальний костюм",
+      description: d?.waybillDescription || def.description,
       pieces,
       contents: b.items.map((i) => ({
         name: nameOf(i.product.name), size: i.variant.sizeLabel, quantity: i.quantity, units: i.units.map((u) => u.unit.inventoryNumber),
       })),
-      declaredValue: declaredValue > 0 ? declaredValue : null,
-      declaredFrom: sale ? "SALE" : "DEPOSIT",
+      declaredValue: d?.waybillDeclaredValue ?? def.declaredValue,
+      declaredFrom: edited.declaredValue ? "FORM" : sale ? "SALE" : "DEPOSIT",
       weightG: d?.parcelWeightG ?? null,
       seats: d?.parcelSeats ?? null,
     },
-    payer: np.payer,
+    payer: d?.waybillPayer ?? def.payer,
+    edited,
     unpaid: {
       charge: Math.max(0, balances.charged - balances.netPaid),
       deposit: sale ? 0 : Math.max(0, b.depositAmount - balances.depositReceived),

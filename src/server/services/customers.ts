@@ -222,8 +222,14 @@ export async function getCustomerCard(actor: Actor, id: string) {
         orderBy: { createdAt: "desc" },
         take: 50,
         select: {
-          id: true, number: true, status: true, paymentStatus: true, startDate: true, endDate: true, pickupAt: true,
+          id: true, number: true, kind: true, status: true, paymentStatus: true, startDate: true, endDate: true, pickupAt: true,
           returnAt: true, totalDue: true, contactName: true, contactPhone: true, deliveryMethod: true, createdAt: true,
+          delivery: {
+            select: {
+              recipientName: true, recipientPhone: true, city: true, warehouse: true, parcelWeightG: true, parcelSeats: true,
+              waybills: { where: { isActive: true, direction: "OUTBOUND" }, select: { number: true }, take: 1 },
+            },
+          },
         },
       },
     },
@@ -257,7 +263,33 @@ export async function getCustomerCard(actor: Actor, id: string) {
       createdAt: c.createdAt,
     },
     groups: c.groupMemberships.map((m) => ({ title: m.group.title, status: m.status, joinedAt: m.joinedAt, leftAt: m.leftAt })),
-    bookings: c.bookings.map((b) => ({ ...b, totalDue: finance ? b.totalDue : null })),
+    /**
+     * What the customer typed at checkout («Ваші дані», D-066) in the latest order: contacts and the Nova
+     * Poshta recipient — the same data the order, the admin bot and the TTN card use (D-074).
+     */
+    checkout: (() => {
+      const last = c.bookings[0];
+      if (!last) return null;
+      const np = last.deliveryMethod === "NOVA_POSHTA" ? last.delivery : null;
+      return {
+        number: last.number, at: last.createdAt, contactName: last.contactName, contactPhone: last.contactPhone, deliveryMethod: last.deliveryMethod,
+        recipient: np ? { name: np.recipientName, phone: np.recipientPhone, city: np.city, warehouse: np.warehouse } : null,
+      };
+    })(),
+    bookings: c.bookings.map(({ delivery, ...b }) => {
+      const np = b.deliveryMethod === "NOVA_POSHTA" && delivery;
+      return {
+        ...b,
+        totalDue: finance ? b.totalDue : null,
+        /** The TTN card of a Nova Poshta order: its number, and whether recipient and parcel are filled in. */
+        ttn: np
+          ? {
+              number: delivery.waybills[0]?.number ?? null,
+              filled: Boolean(delivery.recipientName && delivery.recipientPhone && delivery.city && delivery.warehouse && delivery.parcelWeightG && delivery.parcelSeats),
+            }
+          : null,
+      };
+    }),
     consentHistory: consentHistory.map((h) => ({
       consent: h.action === "customer.marketing_consent",
       at: h.createdAt,

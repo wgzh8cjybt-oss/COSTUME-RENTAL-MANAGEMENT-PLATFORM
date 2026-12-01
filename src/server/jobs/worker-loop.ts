@@ -4,7 +4,7 @@ import { reconcileCardPayments } from "@/server/services/payments";
 import { adminBotApi, clientBotApi } from "@/server/integrations/telegram/bot-api";
 import { sendAdminNotifications, sendClientNotifications } from "./notification-sender";
 import { processDuePhotos } from "./photo-processor";
-import { autoImportStarterCatalog } from "@/server/services/starter-catalog";
+import { applyOwnerPriceSheets, autoImportStarterCatalog } from "@/server/services/starter-catalog";
 import { claimJobs, completeJob, failJob, jobHandlers } from "./queue";
 import "./handlers"; // registers job handlers (stage 6C: delete group greetings)
 
@@ -74,6 +74,9 @@ export async function runWorkerLoop(shouldStop: () => boolean = () => false): Pr
   // The owner's costumes from the chat photos, added once as drafts (D-071); in the background, never fatal.
   void autoImportStarterCatalog()
     .then((r) => r.ran && log({ starterCatalog: r }))
+    // Then the prices the owner sent in the chat, into what is still empty (D-074).
+    .then(() => applyOwnerPriceSheets())
+    .then((r) => r.filled.length > 0 && log({ ownerPrices: r }))
     .catch((error: unknown) => console.error(JSON.stringify({ worker: "starter-catalog", error: error instanceof Error ? error.message : String(error) })));
   for (let tick = 0; !shouldStop(); tick++) {
     try {

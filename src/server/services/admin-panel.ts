@@ -9,7 +9,7 @@ import { getAdminBooking } from "./admin-queries";
 import { cancelBooking, changeBookingPrices, transitionBooking } from "./booking";
 import { manualPricesOf } from "./booking/changes";
 import { canTransition, PRE_HANDOVER } from "./booking/status";
-import { addWaybill, setParcelDetails, updatePickupDetails } from "./delivery";
+import { addWaybill, saveWaybillCard, setParcelDetails, updatePickupDetails } from "./delivery";
 import { prepaymentDue, recordDepositReceived, recordPayment, recordPrepayment, refundDeposit, withholdDeposit } from "./ledger";
 import { inspectUnit } from "./returns";
 import { getSettings } from "./settings";
@@ -98,6 +98,14 @@ export const panelAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("waybill"), direction: z.enum(["OUTBOUND", "RETURN"]), number: z.string() }),
   /** Parcel weight (grams) and seats, typed when packing (D-072). */
   z.object({ type: z.literal("parcel"), weightG: z.int(), seats: z.int() }),
+  /** The whole TTN card (D-074): recipient, description, declared value, payer, send date, weight, seats. */
+  z.object({
+    type: z.literal("waybillCard"),
+    recipientName: z.string(), recipientPhone: z.string(), city: z.string(), warehouse: z.string(),
+    description: z.string().nullable().optional(), declaredValue: z.int().nullable().optional(),
+    payer: z.enum(["RECIPIENT", "SENDER"]).nullable().optional(), sendDate: z.string().nullable().optional(),
+    weightG: z.int().nullable().optional(), seats: z.int().nullable().optional(),
+  }),
   z.object({ type: z.literal("pickupAddress"), address: z.string() }),
   z.object({
     type: z.literal("prices"),
@@ -154,6 +162,12 @@ export async function performPanelAction(actor: Actor, bookingId: string, raw: P
       return {};
     case "parcel": {
       const res = await setParcelDetails(actor, { bookingId: id, weightG: a.weightG, seats: a.seats });
+      return res.changed ? {} : { note: "unchanged" };
+    }
+    case "waybillCard": {
+      const { type: _t, ...card } = a;
+      void _t;
+      const res = await saveWaybillCard(actor, { bookingId: id, ...card });
       return res.changed ? {} : { note: "unchanged" };
     }
     case "pickupAddress":

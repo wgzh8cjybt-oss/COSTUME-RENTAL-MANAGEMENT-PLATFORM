@@ -232,8 +232,15 @@ function OrderBody({ id }: { id: string }) {
   const query = useFetch<OrderData>(me ? `/api/admin/bookings/${id}` : null);
   // Fresh card returned by an action; replaced by the next GET (reload) when the URL changes.
   const [fresh, setFresh] = useState<OrderData | null>(null);
-  if (!me) return null;
   const data = fresh && fresh.booking.id === id ? fresh : query.data;
+  // Opened as «📦 Картка ТТН» (client card, admin bot): straight to the TTN card (D-074).
+  const loaded = Boolean(data);
+  useEffect(() => {
+    if (!loaded || !new URLSearchParams(window.location.search).has("ttn")) return;
+    const t = setTimeout(() => document.getElementById("ttn")?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
+    return () => clearTimeout(t);
+  }, [loaded]);
+  if (!me) return null;
   if (query.error && !data) return <ErrorState onRetry={query.reload} />;
   if (!data) return <Skeleton className="h-64" />;
   return (
