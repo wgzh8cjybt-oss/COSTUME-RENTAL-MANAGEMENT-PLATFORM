@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getPanelBooking } from "@/server/services/admin-panel";
+import { getPanelBooking, performPanelAction } from "@/server/services/admin-panel";
 import { checkout } from "@/server/services/booking";
 import { updateProduct } from "@/server/services/catalog";
 import { addWaybill } from "@/server/services/delivery";
 import { recordPayment } from "@/server/services/ledger";
 import { getSettings, updateSettings } from "@/server/services/settings";
 import { buildWaybillDraft } from "@/server/services/waybill-draft";
-import { book, configure, expectDomainError, makeCostume, makeCustomer, makeOwner, makeStaff, npBooking, NOW, pickupBooking, resetDb } from "./helpers";
+import { book, configure, db, expectDomainError, makeCostume, makeCustomer, makeOwner, makeStaff, npBooking, NOW, pickupBooking, resetDb } from "./helpers";
 
 /**
  * Where waybills are made (owner 01.12.2026, D-069): the order card gathers every field of the Nova
@@ -49,15 +49,23 @@ describe("Nova Poshta waybill draft (D-069)", () => {
       api: "NO_KEY",
     });
     expect(draft.parcel.contents).toEqual([{ name: expect.stringMatching(/^Костюм /), size: "L", quantity: 2, units: expect.arrayContaining([expect.stringMatching(/-00[12]$/)]) }]);
-    expect(draft.missing).toEqual(["sender.name", "sender.phone", "sender.city", "sender.warehouse", "payer"]);
+    expect(draft.missing).toEqual(["sender.name", "sender.phone", "sender.city", "sender.warehouse", "payer", "parcel.weight", "parcel.seats"]);
+    expect(draft.parcel).toMatchObject({ weightG: null, seats: null });
     expect(draft.unpaid.charge).toBeGreaterThan(0);
     expect(draft.unpaid.deposit).toBe(300_000);
 
     // The owner fills the sender in «Налаштування»; the TTN number typed by hand shows up in the draft.
     await updateSettings(owner, { novaPoshta: SENDER });
     await addWaybill(staff, { bookingId, direction: "OUTBOUND", number: "20450000000001" });
+    // Whoever packs the parcel types its weight and seats (D-072); the same values again change nothing.
+    expect(await performPanelAction(staff, bookingId, { type: "parcel", weightG: 1_500, seats: 1 })).toEqual({});
+    expect(await performPanelAction(staff, bookingId, { type: "parcel", weightG: 1_500, seats: 1 })).toEqual({ note: "unchanged" });
+    await expectDomainError(performPanelAction(staff, bookingId, { type: "parcel", weightG: 0, seats: 1 }), "VALIDATION");
+    await expectDomainError(performPanelAction(staff, bookingId, { type: "parcel", weightG: 1_000, seats: 0 }), "VALIDATION");
+    expect(await db().auditLog.count({ where: { action: "delivery.parcel" } })).toBe(1);
     const filled = (await getPanelBooking(staff, bookingId)).waybillDraft!;
     expect(filled.missing).toEqual([]);
+    expect(filled.parcel).toMatchObject({ weightG: 1_500, seats: 1 });
     expect(filled.sender).toEqual({ name: SENDER.senderName, phone: SENDER.senderPhone, city: "Київ", warehouse: "Відділення №5" });
     expect(filled.returnTrip!.to).toEqual(filled.sender);
     expect(filled.payer).toBe("RECIPIENT");
@@ -84,13 +92,15 @@ describe("Nova Poshta waybill draft (D-069)", () => {
     expect(draft).toMatchObject({
       kind: "SALE", sendDate: "2026-12-01", // ordered today, handed over in 1 day → leaves today
       parcel: { description: "Карнавальний костюм", pieces: 1, declaredValue: 250_000, declaredFrom: "SALE" },
-      returnTrip: null, unpaid: { charge: 250_000, deposit: 0 }, missing: [],
+      returnTrip: null, unpaid: { charge: 250_000, deposit: 0 }, missing: ["parcel.weight", "parcel.seats"],
     });
     await recordPayment(owner, { bookingId: saleId, amount: 250_000, method: "CASH", idempotencyKey: randomUUID() });
     expect((await getPanelBooking(owner, saleId)).waybillDraft!.unpaid).toEqual({ charge: 0, deposit: 0 });
 
     const pickup = await book(customer, pickupBooking(costume.variant()));
     expect((await getPanelBooking(owner, pickup.bookingId)).waybillDraft).toBeNull();
+    // A pickup order has no parcel.
+    await expectDomainError(performPanelAction(owner, pickup.bookingId, { type: "parcel", weightG: 1_000, seats: 1 }), "NOT_ALLOWED_FOR_METHOD");
   });
 
   it("settings: the sender phone must be a Ukrainian number; staff cannot change the sender", async () => {
@@ -108,7 +118,7 @@ describe("Nova Poshta waybill draft (D-069)", () => {
         kind: "RENTAL", startDate: new Date("2026-12-20"), endDate: new Date("2026-12-21"), contactName: "Олена", contactPhone: "+380671234567",
         depositAmount: 0, saleAmount: 0,
         items: [{ quantity: 1, product: { name: { uk: "Ельза" } }, variant: { sizeLabel: "S" }, units: [] }],
-        delivery: { recipientName: "Олена", recipientPhone: "+380671234567", city: "Київ", warehouse: null, waybills: [] },
+        delivery: { recipientName: "Олена", recipientPhone: "+380671234567", city: "Київ", warehouse: null, parcelWeightG: null, parcelSeats: null, waybills: [] },
       },
       { enabled: true, outboundTransitDays: null, returnTransitDays: null, senderName: null, senderPhone: null, senderCity: null, senderWarehouse: null, payer: null },
       { charged: 0, netPaid: 0, depositReceived: 0 },

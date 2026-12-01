@@ -14,7 +14,7 @@ export type WaybillParty = { name: string | null; phone: string | null; city: st
 export type WaybillField =
   | "sender.name" | "sender.phone" | "sender.city" | "sender.warehouse"
   | "recipient.name" | "recipient.phone" | "recipient.city" | "recipient.warehouse"
-  | "payer" | "declaredValue" | "sendDate";
+  | "payer" | "declaredValue" | "sendDate" | "parcel.weight" | "parcel.seats";
 
 export type WaybillDraft = {
   kind: "RENTAL" | "SALE";
@@ -31,6 +31,9 @@ export type WaybillDraft = {
     /** Declared value in kopecks: the deposit of a rental (what the costumes are worth to us), the price of a purchase. */
     declaredValue: number | null;
     declaredFrom: "DEPOSIT" | "SALE";
+    /** Typed by whoever packs the parcel (D-072); null until then. */
+    weightG: number | null;
+    seats: number | null;
   };
   payer: "RECIPIENT" | "SENDER" | null;
   /** Still unpaid by the customer (kopecks): check before sending. */
@@ -58,6 +61,7 @@ type DraftBooking = {
   }>;
   delivery: {
     recipientName: string | null; recipientPhone: string | null; city: string | null; warehouse: string | null;
+    parcelWeightG?: number | null; parcelSeats?: number | null;
     waybills: Array<{ direction: string; number: string }>;
   } | null;
 };
@@ -96,6 +100,8 @@ export function buildWaybillDraft(
       })),
       declaredValue: declaredValue > 0 ? declaredValue : null,
       declaredFrom: sale ? "SALE" : "DEPOSIT",
+      weightG: d?.parcelWeightG ?? null,
+      seats: d?.parcelSeats ?? null,
     },
     payer: np.payer,
     unpaid: {
@@ -117,6 +123,8 @@ export function buildWaybillDraft(
   if (!draft.payer) missing.push("payer");
   if (draft.parcel.declaredValue === null) missing.push("declaredValue");
   if (!draft.sendDate) missing.push("sendDate");
+  if (draft.parcel.weightG === null) missing.push("parcel.weight");
+  if (draft.parcel.seats === null) missing.push("parcel.seats");
   draft.missing = missing;
   return draft;
 }

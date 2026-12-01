@@ -128,6 +128,8 @@ export type WaybillDraft = {
   parcel: {
     description: string; pieces: number; declaredValue: number | null; declaredFrom: "DEPOSIT" | "SALE";
     contents: Array<{ name: string; size: string; quantity: number; units: string[] }>;
+    /** Typed when packing (D-072). */
+    weightG: number | null; seats: number | null;
   };
   payer: "RECIPIENT" | "SENDER" | null;
   unpaid: { charge: number; deposit: number };
@@ -190,6 +192,17 @@ export function OrderActions({ data, onChange }: { data: PanelBooking; onChange:
         <WaybillSection
           draft={data.waybillDraft}
           number={b.number}
+          parcel={
+            a.waybill ? (
+              <ParcelForm
+                key={`${data.waybillDraft.parcel.weightG}:${data.waybillDraft.parcel.seats}`}
+                weightG={data.waybillDraft.parcel.weightG}
+                seats={data.waybillDraft.parcel.seats}
+                busy={busy}
+                onSubmit={(weightG, seats) => act({ type: "parcel", weightG, seats }, "Вагу й місця збережено.")}
+              />
+            ) : null
+          }
           form={a.waybill ? <WaybillForm busy={busy} rental={!sale} onSubmit={(direction, number) => act({ type: "waybill", direction, number }, "ТТН збережено.")} /> : null}
         />
       )}
@@ -408,7 +421,59 @@ const SETTINGS_HINT = "заповніть у «Налаштуваннях» → 
  * after the API key is connected the same data goes to Nova Poshta by one button. Nothing is
  * made up: an empty field says where to fill it in.
  */
-function WaybillSection({ draft: d, number, form }: { draft: WaybillDraft; number: string; form: React.ReactNode }) {
+/** "1,5" / "1.5" kg → grams; null when not a number in 0.01…1000 kg. */
+const kgToGrams = (v: string) => {
+  const t = v.trim().replace(",", ".");
+  if (!/^\d+(\.\d{1,3})?$/.test(t)) return null;
+  const g = Math.round(Number(t) * 1000);
+  return g >= 10 && g <= 1_000_000 ? g : null;
+};
+const kgText = (g: number) => `${String(g / 1000).replace(".", ",")} кг`;
+
+/**
+ * Weight and seats of the parcel (owner 01.12.2026: «вводить при упаковке», D-072): typed by whoever packs
+ * the order, then they are part of the TTN data.
+ */
+function ParcelForm({ weightG, seats, busy, onSubmit }: { weightG: number | null; seats: number | null; busy: boolean; onSubmit: (weightG: number, seats: number) => Promise<boolean> }) {
+  const [editing, setEditing] = useState(weightG === null || seats === null);
+  const [kg, setKg] = useState(weightG !== null ? String(weightG / 1000).replace(".", ",") : "");
+  const [places, setPlaces] = useState(String(seats ?? 1));
+  const grams = kgToGrams(kg);
+  const n = /^\d{1,3}$/.test(places.trim()) ? Number(places) : 0;
+  const valid = grams !== null && n >= 1 && n <= 100;
+  if (!editing && weightG !== null && seats !== null) {
+    return (
+      <div className="flex items-center justify-between gap-3 py-1">
+        <span className="text-hint">Вага, місця</span>
+        <span className="flex items-center gap-3">
+          <span className="font-medium">{kgText(weightG)} · {seats} {seats === 1 ? "місце" : seats < 5 ? "місця" : "місць"}</span>
+          <button type="button" className="text-sm text-accent" onClick={() => setEditing(true)}>змінити</button>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2 rounded-2xl border border-dashed border-line p-3">
+      <p className="text-sm font-medium">Після пакування: вага й кількість місць</p>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Вага, кг"><TextInput inputMode="decimal" value={kg} onChange={(e) => setKg(e.target.value)} placeholder="1,5" /></Field>
+        <Field label="Місць"><TextInput inputMode="numeric" value={places} onChange={(e) => setPlaces(e.target.value)} /></Field>
+      </div>
+      <Button
+        variant="secondary"
+        block
+        disabled={busy || !valid}
+        onClick={async () => {
+          if (grams !== null && (await onSubmit(grams, n))) setEditing(false);
+        }}
+      >
+        Зберегти вагу й місця
+      </Button>
+    </div>
+  );
+}
+
+function WaybillSection({ draft: d, number, parcel, form }: { draft: WaybillDraft; number: string; parcel: React.ReactNode; form: React.ReactNode }) {
   const [copied, setCopied] = useState<string | null>(null);
   const rental = d.kind === "RENTAL";
   const copy = (key: string, text: string) => {
@@ -455,6 +520,8 @@ function WaybillSection({ draft: d, number, form }: { draft: WaybillDraft; numbe
     `Склад: ${contents.join("; ")}`,
     d.parcel.declaredValue !== null && `Оголошена вартість: ${d.parcel.declaredValue / 100} грн`,
     d.payer && `Платник доставки: ${PAYER[d.payer]?.toLowerCase()}`,
+    d.parcel.weightG !== null && `Вага: ${kgText(d.parcel.weightG)}`,
+    d.parcel.seats !== null && `Кількість місць: ${d.parcel.seats}`,
     d.returnTrip && `Повернення: клієнт відправляє не пізніше ${formatDate(d.returnTrip.sendBy)} на ${[d.sender.city, d.sender.warehouse].filter(Boolean).join(", ") || "—"}`,
   ].filter(Boolean).join("\n");
   const unpaid = d.unpaid.charge + d.unpaid.deposit;
@@ -467,7 +534,7 @@ function WaybillSection({ draft: d, number, form }: { draft: WaybillDraft; numbe
           <p><b>Зараз:</b> відкрийте застосунок або бізнес-кабінет Нової Пошти → «Створити відправлення». Натискайте на значення тут — вони копіюються, і вставляйте у відповідні поля.</p>
           <p>Після створення впишіть номер ТТН нижче — клієнт отримає його в боті, а замовлення можна позначити «Відправлено».</p>
           <p><b>Після підключення ключа API</b> ТТН створюватиметься тут кнопкою «Створити ТТН» з цих самих даних: ви перевіряєте — і підтверджуєте.</p>
-          <p>Вагу й кількість місць указують під час пакування.</p>
+          <p>Вагу й кількість місць упишіть тут після пакування — вони теж потрапляють у дані ТТН.</p>
         </InfoTip>
       }
     >
@@ -498,7 +565,12 @@ function WaybillSection({ draft: d, number, form }: { draft: WaybillDraft; numbe
             })}
           />
           <Row label="Платник доставки" value={d.payer ? <span className="font-medium">{PAYER[d.payer]}</span> : <span className="text-right text-sm text-warn">{SETTINGS_HINT}</span>} />
-          <Row label="Вага, місця" value={<span className="text-sm text-hint">при пакуванні</span>} />
+          {parcel ?? (
+            <Row
+              label="Вага, місця"
+              value={d.parcel.weightG !== null && d.parcel.seats !== null ? `${kgText(d.parcel.weightG)} · ${d.parcel.seats}` : <span className="text-sm text-hint">при пакуванні</span>}
+            />
+          )}
         </div>
         <div className="space-y-1 border-t border-line pt-2">
           <p className="pt-1 text-[13px] font-semibold uppercase tracking-wide text-hint">Отримувач</p>

@@ -63,6 +63,35 @@ export async function addWaybill(actor: Actor, raw: z.input<typeof addWaybillInp
   });
 }
 
+export const setParcelDetailsInput = z.object({
+  bookingId: z.uuid(),
+  /** Grams: 10 g … 1 000 kg. */
+  weightG: z.int().min(10).max(1_000_000),
+  seats: z.int().min(1).max(100),
+});
+
+/**
+ * Weight and number of seats of the Nova Poshta parcel (D-072, owner 01.12.2026: «вводить при упаковке»):
+ * whoever packs the order types them in the panel; they go into the waybill. Setting the same values again
+ * changes nothing.
+ */
+export async function setParcelDetails(actor: Actor, raw: z.input<typeof setParcelDetailsInput>) {
+  const input = parseInput(setParcelDetailsInput, raw);
+  await authorize(actor, Permission.BOOKINGS_MANAGE, "delivery.parcel");
+  return withTransaction(async (tx) => {
+    await lockBooking(tx, input.bookingId);
+    const delivery = await tx.delivery.findUnique({ where: { bookingId: input.bookingId } });
+    if (!delivery) throw new DomainError("NOT_FOUND", "Delivery not found");
+    if (delivery.method !== "NOVA_POSHTA") throw new DomainError("NOT_ALLOWED_FOR_METHOD", "Only Nova Poshta parcels have weight and seats");
+    if (delivery.parcelWeightG === input.weightG && delivery.parcelSeats === input.seats) return { changed: false };
+    await tx.delivery.update({ where: { id: delivery.id }, data: { parcelWeightG: input.weightG, parcelSeats: input.seats } });
+    await audit(tx, actor, "delivery.parcel", { type: "Booking", id: input.bookingId }, {
+      weightG: input.weightG, seats: input.seats, before: { weightG: delivery.parcelWeightG, seats: delivery.parcelSeats },
+    });
+    return { changed: true };
+  });
+}
+
 export const updatePickupDetailsInput = z.object({
   bookingId: z.uuid(),
   address: z.string().trim().min(3).max(300),

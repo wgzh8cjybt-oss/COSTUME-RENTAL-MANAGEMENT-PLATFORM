@@ -8,7 +8,7 @@ import { setStorageOverride, type ObjectStorage } from "@/server/integrations/st
 import { createBooking } from "@/server/services/booking";
 import { createProduct, updateProduct } from "@/server/services/catalog";
 import { createUnit } from "@/server/services/inventory";
-import { importStarterCatalog, STARTER_COSTUMES } from "@/server/services/starter-catalog";
+import { autoImportStarterCatalog, importStarterCatalog, STARTER_COSTUMES } from "@/server/services/starter-catalog";
 import { listProducts } from "@/server/services/storefront";
 import { configure, db, expectDomainError, makeCustomer, makeOwner, makeStaff, pickupBooking, resetDb } from "./helpers";
 
@@ -138,6 +138,28 @@ describe("starter catalog from the owner's photos (D-071)", () => {
     expect((await listProducts({})).map((p) => p.slug)).toEqual(["inf-frog-01"]);
     const booked = await createBooking(customer, pickupBooking(variant.id), { now: new Date("2026-12-01T08:00:00Z") });
     expect(booked.number).toMatch(/^R-/);
+  });
+
+  it("the worker adds the owner's costumes by itself once (owner: «сделай мне это в бот-аппе»); hand-made look-alikes are left to the owner", async () => {
+    const owner = await makeOwner();
+    // Without photo storage nothing happens and nothing is marked: the next start tries again.
+    expect(await autoImportStarterCatalog({ storage: null })).toEqual({ ran: false, reason: "no_storage" });
+    expect(await db().auditLog.count({ where: { action: "catalog.starter_auto" } })).toBe(0);
+
+    await createProduct(owner, { sku: "GRINCH-7", slug: "grinch-7", name: { uk: "Грінч" }, dayPrice: 70_000, deposit: 150_000, variants: [{ sizeLabel: "M" }] });
+    const first = await autoImportStarterCatalog();
+    expect(first).toMatchObject({ ran: true, leftForOwner: ["ADL-GRINCH-01"] });
+    expect(first.ran && first.created).toHaveLength(11);
+    expect(await db().product.count({ where: { status: "DRAFT", dayPrice: null } })).toBe(11);
+    expect(await db().productPhoto.count()).toBe(11);
+    expect(storage.objects.size).toBe(11);
+
+    // Once per database: a restart, or a costume the owner later archives or renames, never brings anything back.
+    expect(await autoImportStarterCatalog()).toEqual({ ran: false, reason: "done_before" });
+    expect(await db().product.count()).toBe(12);
+    const items = ((await (await starter.GET(req("/x", OWNER_ID))).json()) as { items: Item[] }).items;
+    expect(items.filter((i) => !i.exists).map((i) => i.sku)).toEqual(["ADL-GRINCH-01"]);
+    expect(items.find((i) => i.sku === "ADL-GRINCH-01")!.similar).toBe("Грінч (GRINCH-7)");
   });
 
   it("the shipped list matches the photos in the app: every costume has its JPEG photo and a thumbnail", async () => {

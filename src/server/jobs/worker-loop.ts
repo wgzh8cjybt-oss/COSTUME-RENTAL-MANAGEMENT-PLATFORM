@@ -4,6 +4,7 @@ import { reconcileCardPayments } from "@/server/services/payments";
 import { adminBotApi, clientBotApi } from "@/server/integrations/telegram/bot-api";
 import { sendAdminNotifications, sendClientNotifications } from "./notification-sender";
 import { processDuePhotos } from "./photo-processor";
+import { autoImportStarterCatalog } from "@/server/services/starter-catalog";
 import { claimJobs, completeJob, failJob, jobHandlers } from "./queue";
 import "./handlers"; // registers job handlers (stage 6C: delete group greetings)
 
@@ -70,6 +71,10 @@ export async function runWorkerLoop(shouldStop: () => boolean = () => false): Pr
   const adminApi = adminBotApi();
   if (!api) console.warn("TELEGRAM_CLIENT_BOT_TOKEN is not set: customer notifications stay queued.");
   if (!adminApi) console.warn("TELEGRAM_ADMIN_BOT_TOKEN is not set: staff notifications stay queued.");
+  // The owner's costumes from the chat photos, added once as drafts (D-071); in the background, never fatal.
+  void autoImportStarterCatalog()
+    .then((r) => r.ran && log({ starterCatalog: r }))
+    .catch((error: unknown) => console.error(JSON.stringify({ worker: "starter-catalog", error: error instanceof Error ? error.message : String(error) })));
   for (let tick = 0; !shouldStop(); tick++) {
     try {
       if (tick % SLOW_EVERY === 0) await slowTick();

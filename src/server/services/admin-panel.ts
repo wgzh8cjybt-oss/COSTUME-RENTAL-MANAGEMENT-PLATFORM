@@ -9,7 +9,7 @@ import { getAdminBooking } from "./admin-queries";
 import { cancelBooking, changeBookingPrices, transitionBooking } from "./booking";
 import { manualPricesOf } from "./booking/changes";
 import { canTransition, PRE_HANDOVER } from "./booking/status";
-import { addWaybill, updatePickupDetails } from "./delivery";
+import { addWaybill, setParcelDetails, updatePickupDetails } from "./delivery";
 import { prepaymentDue, recordDepositReceived, recordPayment, recordPrepayment, refundDeposit, withholdDeposit } from "./ledger";
 import { inspectUnit } from "./returns";
 import { getSettings } from "./settings";
@@ -96,6 +96,8 @@ export const panelAction = z.discriminatedUnion("type", [
   money.extend({ type: z.literal("depositRefund"), method }),
   money.extend({ type: z.literal("depositWithhold"), reason: z.string().trim().min(3).max(500) }),
   z.object({ type: z.literal("waybill"), direction: z.enum(["OUTBOUND", "RETURN"]), number: z.string() }),
+  /** Parcel weight (grams) and seats, typed when packing (D-072). */
+  z.object({ type: z.literal("parcel"), weightG: z.int(), seats: z.int() }),
   z.object({ type: z.literal("pickupAddress"), address: z.string() }),
   z.object({
     type: z.literal("prices"),
@@ -150,6 +152,10 @@ export async function performPanelAction(actor: Actor, bookingId: string, raw: P
     case "waybill":
       await addWaybill(actor, { bookingId: id, direction: a.direction, number: a.number.replace(/\s/g, "") });
       return {};
+    case "parcel": {
+      const res = await setParcelDetails(actor, { bookingId: id, weightG: a.weightG, seats: a.seats });
+      return res.changed ? {} : { note: "unchanged" };
+    }
     case "pickupAddress":
       await updatePickupDetails(actor, { bookingId: id, address: a.address });
       return {};

@@ -4,7 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { getPrisma } from "@/server/db/client";
 import { isUniqueViolation, withTransaction } from "@/server/db/tx";
-import type { Actor } from "@/server/auth/actor";
+import { SYSTEM_ACTOR, type Actor } from "@/server/auth/actor";
 import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
 import { getStorage, type ObjectStorage } from "@/server/integrations/storage";
@@ -50,25 +50,55 @@ function similarTo(name: string, existing: Array<{ name: string; sku: string }>)
   }) ?? null;
 }
 
-/** The list for the panel: what is already in the catalog (by SKU) and what looks like a costume the owner made by hand. */
-export async function listStarterCatalog(actor: Actor) {
-  await authorize(actor, Permission.CATALOG_MANAGE, "catalog.starter_list");
+/** Which costumes are already in the catalog (by SKU) and which look like one the owner made by hand. */
+async function starterStatus() {
   const products = await getPrisma().product.findMany({ select: { sku: true, name: true } });
   const bySku = new Set(products.map((p) => p.sku));
   const names = products.map((p) => ({ sku: p.sku, name: (p.name as { uk?: string } | null)?.uk ?? "" }));
+  return STARTER_COSTUMES.map((c) => {
+    const similar = bySku.has(c.sku) ? null : similarTo(c.name, names);
+    return { costume: c, exists: bySku.has(c.sku), similar: similar ? `${similar.name} (${similar.sku})` : null };
+  });
+}
+
+/** The list for the panel card, with small pictures. */
+export async function listStarterCatalog(actor: Actor) {
+  await authorize(actor, Permission.CATALOG_MANAGE, "catalog.starter_list");
   const items = await Promise.all(
-    STARTER_COSTUMES.map(async (c) => {
-      const similar = bySku.has(c.sku) ? null : similarTo(c.name, names);
+    (await starterStatus()).map(async ({ costume: c, exists, similar }) => {
       const thumb = await readFile(path.join(ASSETS, `thumb-${String(c.n).padStart(2, "0")}.jpg`)).catch(() => null);
       return {
-        n: c.n, sku: c.sku, name: c.name, inflatable: c.inflatable,
-        exists: bySku.has(c.sku),
-        similar: similar ? `${similar.name} (${similar.sku})` : null,
+        n: c.n, sku: c.sku, name: c.name, inflatable: c.inflatable, exists, similar,
         thumb: thumb ? `data:image/jpeg;base64,${thumb.toString("base64")}` : null,
       };
     }),
   );
   return { items, storage: getStorage() !== null };
+}
+
+/**
+ * Owner 01.12.2026 («сделай мне это в бот-аппе»): the worker adds the owner's costumes by itself, so nobody
+ * has to press the button. It runs once per database (a marker in the audit log, claimed under a lock, so
+ * two workers cannot both run it and a costume the owner later removes or renames is never brought back),
+ * and only when photo storage works. Costumes already in the catalog and ones that look like a costume the
+ * owner made by hand are left out; those stay in the panel card to add by choice.
+ */
+export async function autoImportStarterCatalog(opts: { storage?: ObjectStorage | null; now?: Date } = {}) {
+  const storage = opts.storage === undefined ? getStorage() : opts.storage;
+  if (!storage) return { ran: false as const, reason: "no_storage" as const };
+  const claimed = await withTransaction(async (tx) => {
+    const [lock] = await tx.$queryRaw<Array<{ ok: boolean }>>`SELECT pg_try_advisory_xact_lock(hashtext('starter-catalog-auto')) AS ok`;
+    if (!lock?.ok || (await tx.auditLog.findFirst({ where: { action: "catalog.starter_auto" }, select: { id: true } }))) return false;
+    await tx.auditLog.create({ data: { actorType: "SYSTEM", action: "catalog.starter_auto", data: { costumes: STARTER_COSTUMES.length } } });
+    return true;
+  });
+  if (!claimed) return { ran: false as const, reason: "done_before" as const };
+  const status = await starterStatus();
+  const skus = status.filter((s) => !s.exists && !s.similar).map((s) => s.costume.sku);
+  const leftForOwner = status.filter((s) => !s.exists && s.similar).map((s) => s.costume.sku);
+  if (skus.length === 0) return { ran: true as const, created: [], skipped: [], leftForOwner };
+  const res = await importStarterCatalog(SYSTEM_ACTOR, { skus }, { storage, now: opts.now });
+  return { ran: true as const, ...res, leftForOwner };
 }
 
 export const importStarterInput = z.object({ skus: z.array(z.string()).min(1).max(STARTER_COSTUMES.length) });

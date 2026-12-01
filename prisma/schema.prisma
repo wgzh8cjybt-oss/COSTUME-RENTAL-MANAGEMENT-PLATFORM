@@ -836,6 +836,9 @@ model Delivery {
   address            String?
   pickupAddress      String?
   pickupInstructions String?
+  /// Nova Poshta parcel, entered by whoever packs it (D-072): weight in grams and number of seats (places).
+  parcelWeightG      Int?
+  parcelSeats        Int?
   shippedAt          DateTime?           @db.Timestamptz(3)
   deliveredAt        DateTime?           @db.Timestamptz(3)
   handedOverAt       DateTime?           @db.Timestamptz(3)
