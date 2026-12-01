@@ -222,7 +222,9 @@ export async function updatePickupDetails(actor: Actor, raw: z.input<typeof upda
       from: delivery.pickupAddress, to: input.address,
     });
     await notifyCustomer(tx, {
-      customerId: booking.customerId, bookingId: booking.id, template: Template.PICKUP_DETAILS_CHANGED, eventKey: randomUUID(),
+      customerId: booking.customerId, bookingId: booking.id,
+      // The first address answers «адресу надішлемо» (D-084); later ones are a change.
+      template: delivery.pickupAddress ? Template.PICKUP_DETAILS_CHANGED : Template.PICKUP_ADDRESS, eventKey: randomUUID(),
       payload: { number: booking.number, address: input.address },
     });
   });

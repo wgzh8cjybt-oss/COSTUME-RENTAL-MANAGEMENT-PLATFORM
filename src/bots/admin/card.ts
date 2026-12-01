@@ -82,7 +82,9 @@ export function renderCard({ booking: b, balances, canSeeFinance, linked }: Admi
     lines.push(`🔗 Разом із ${other.kind === "SALE" ? "купівлею" : "орендою"} <b>${escapeHtml(other.number)}</b> — видати разом`);
   }
   if (b.deliveryMethod === "PICKUP") {
-    lines.push(`📦 Самовивіз${b.delivery?.pickupAddress ? `: ${escapeHtml(b.delivery.pickupAddress)}` : ""}`);
+    lines.push(b.delivery?.pickupAddress
+      ? `📦 Самовивіз: ${escapeHtml(b.delivery.pickupAddress)}`
+      : "📦 Самовивіз — ⚠️ адресу ще не надіслано: панель → замовлення → «📍 Надіслати адресу видачі»");
   } else {
     const d = b.delivery;
     lines.push(`📦 Нова Пошта: ${escapeHtml([d?.city, d?.warehouse].filter(Boolean).join(", "))}`);

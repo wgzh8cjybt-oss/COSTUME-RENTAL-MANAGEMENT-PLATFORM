@@ -111,6 +111,7 @@ export type PanelBooking = {
     manualPrices: { rentPerDay?: number; depositAmount?: number; reason: string; at: string } | null;
     waybill: boolean;
     pickupAddress: boolean;
+    pickupAddressMissing?: boolean;
     inspect: Array<{ unitId: string; inventoryNumber: string; inflatable: boolean }>;
     suggested: { prepayment: number; payment: number; deposit: number; depositHeld: number };
   };
@@ -253,7 +254,17 @@ export function OrderActions({ data, onChange }: { data: PanelBooking; onChange:
       {a.prices && sale && <SalePriceForm key={b.saleAmount} data={data} busy={busy} onSubmit={act} />}
       {a.prices && !sale && <PricesForm key={`${b.rentAmount}:${b.depositAmount}:${b.prepaymentAmount}`} data={data} busy={busy} onSubmit={act} />}
       {a.waybill && !data.waybillDraft && <WaybillForm busy={busy} rental={!sale} onSubmit={(direction, number) => act({ type: "waybill", direction, number }, "ТТН збережено.")} />}
-      {a.pickupAddress && <TextAction title="Адреса видачі" placeholder="Нова адреса самовивозу" button="Змінити адресу (клієнт отримає сповіщення)" busy={busy} onSubmit={(address) => act({ type: "pickupAddress", address }, "Адресу оновлено.")} />}
+      {a.pickupAddress && (a.pickupAddressMissing ? (
+        <TextAction
+          title="📍 Надіслати адресу видачі"
+          placeholder="Місто, вулиця, будинок; як знайти"
+          button="Надіслати клієнту (бот і «Мої замовлення»)"
+          busy={busy}
+          onSubmit={(address) => act({ type: "pickupAddress", address }, "Адресу надіслано клієнту.")}
+        />
+      ) : (
+        <TextAction title="Адреса видачі" placeholder="Нова адреса самовивозу" button="Змінити адресу (клієнт отримає сповіщення)" busy={busy} onSubmit={(address) => act({ type: "pickupAddress", address }, "Адресу оновлено.")} />
+      ))}
       <RemindersBlock data={data} />
       {a.canCancel && (
         <CancelBlock

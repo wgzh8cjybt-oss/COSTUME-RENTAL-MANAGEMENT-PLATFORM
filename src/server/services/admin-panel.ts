@@ -58,6 +58,8 @@ export async function getPanelBooking(actor: Actor, bookingId: string) {
       prices: open && hasPermission(actor, Permission.FINANCE),
       waybill: open && b.deliveryMethod === "NOVA_POSHTA",
       pickupAddress: open && b.deliveryMethod === "PICKUP",
+      /** Pickup without an address yet: the customer waits for it (D-084). */
+      pickupAddressMissing: b.deliveryMethod === "PICKUP" && !b.delivery?.pickupAddress,
       inspect: (status === "RETURNED" || status === "INSPECTION") && hasPermission(actor, Permission.INVENTORY_MANAGE)
         ? b.items.flatMap((i) => i.units.filter((u) => !inspected.has(u.unit.id)).map((u) => ({
             unitId: u.unit.id, inventoryNumber: u.unit.inventoryNumber, inflatable: i.product.isInflatable,

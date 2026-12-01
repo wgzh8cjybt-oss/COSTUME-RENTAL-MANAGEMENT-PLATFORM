@@ -119,7 +119,10 @@ export async function renderClientNotification(
       vars.holdUntil = formatDateTime(booking.holdExpiresAt);
       vars.holdLine = fill(await botText(db, "holdLine", locale), vars);
     }
-    vars.returnHow = fill(await botText(db, pickup ? "returnPickup" : "returnNovaPoshta", locale), vars);
+    // Pickup without an address yet: it comes later from staff (D-084).
+    const address = booking.delivery?.pickupAddress;
+    vars.addressLine = pickup ? (address ? `\n📍 ${escapeHtml(address)}` : `\n${await botText(db, "addressLater", locale)}`) : "";
+    vars.returnHow = fill(await botText(db, pickup ? (address || vars.address ? "returnPickup" : "returnPickupLater") : "returnNovaPoshta", locale), vars);
     // Purchase: when it is handed over (pickup time) or when the parcel arrives (D-066).
     vars.handover = pickup && booking.pickupAt ? formatDateTime(booking.pickupAt) : formatDate(dbDateToLocal(booking.startDate));
     vars.sale = formatUAH(booking.saleAmount);

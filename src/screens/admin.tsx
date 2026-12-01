@@ -375,7 +375,7 @@ function OrderSummary({ data }: { data: OrderData }) {
       <Section title="Отримання">
         <Card>
           {b.deliveryMethod === "PICKUP" ? (
-            <Row label="Самовивіз" value={b.delivery?.pickupAddress ?? "—"} />
+            <Row label="Самовивіз" value={b.delivery?.pickupAddress ?? <span className="text-warn">адресу ще не надіслано</span>} />
           ) : (
             <>
               <Row label="Нова Пошта" value={[b.delivery?.city, b.delivery?.warehouse].filter(Boolean).join(", ")} />

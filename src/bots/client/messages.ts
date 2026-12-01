@@ -11,8 +11,8 @@ type Texts = Record<Locale, string>;
 
 export const NOTIFICATION_TEXTS = {
   "booking.confirmed": {
-    uk: "✅ Бронювання <b>{number}</b> підтверджено!\n\n🗓 {period}\n📦 {method}\n🎭 Оренда: {rent}\n🔒 Застава: {deposit}\n💳 Разом: <b>{total}</b>{prepaymentLine}\n\nОплата: {payment}.{holdLine}\nУсі деталі — у розділі «Мої оренди».",
-    ru: "✅ Бронирование <b>{number}</b> подтверждено!\n\n🗓 {period}\n📦 {method}\n🎭 Аренда: {rent}\n🔒 Залог: {deposit}\n💳 Итого: <b>{total}</b>{prepaymentLine}\n\nОплата: {payment}.{holdLine}\nВсе детали — в разделе «Мои аренды».",
+    uk: "✅ Бронювання <b>{number}</b> підтверджено!\n\n🗓 {period}\n📦 {method}{addressLine}\n🎭 Оренда: {rent}\n🔒 Застава: {deposit}\n💳 Разом: <b>{total}</b>{prepaymentLine}\n\nОплата: {payment}.{holdLine}\nУсі деталі — у розділі «Мої оренди».",
+    ru: "✅ Бронирование <b>{number}</b> подтверждено!\n\n🗓 {period}\n📦 {method}{addressLine}\n🎭 Аренда: {rent}\n🔒 Залог: {deposit}\n💳 Итого: <b>{total}</b>{prepaymentLine}\n\nОплата: {payment}.{holdLine}\nВсе детали — в разделе «Мои аренды».",
   },
   "booking.cancelled": {
     uk: "Бронювання <b>{number}</b> скасовано. Якщо це помилка — напишіть нам тут.",
@@ -86,14 +86,18 @@ export const NOTIFICATION_TEXTS = {
     uk: "💬 Відповідь менеджера:\n\n{text}",
     ru: "💬 Ответ менеджера:\n\n{text}",
   },
+  "pickup.address": {
+    uk: "📍 Адреса видачі для бронювання <b>{number}</b>:\n{address}\n\n🗓 {period}\nЧекаємо на вас!",
+    ru: "📍 Адрес выдачи для бронирования <b>{number}</b>:\n{address}\n\n🗓 {period}\nЖдём вас!",
+  },
   "pickup.details_changed": {
     uk: "📍 Оновлено адресу самовивозу для бронювання <b>{number}</b>:\n{address}",
     ru: "📍 Обновлён адрес самовывоза для бронирования <b>{number}</b>:\n{address}",
   },
   // Purchases (D-066). A purchase uses these instead of the rental texts above (see SALE_TEXT_OF).
   "sale.confirmed": {
-    uk: "🛍 Замовлення на купівлю <b>{number}</b> оформлено!\n\n📦 {method}\n🗓 Отримання: {handover}\n💳 До сплати: <b>{total}</b>\n\nОплата: {payment}.{holdLine}\nУсі деталі — у розділі «Мої замовлення».",
-    ru: "🛍 Заказ на покупку <b>{number}</b> оформлен!\n\n📦 {method}\n🗓 Получение: {handover}\n💳 К оплате: <b>{total}</b>\n\nОплата: {payment}.{holdLine}\nВсе детали — в разделе «Мои заказы».",
+    uk: "🛍 Замовлення на купівлю <b>{number}</b> оформлено!\n\n📦 {method}{addressLine}\n🗓 Отримання: {handover}\n💳 До сплати: <b>{total}</b>\n\nОплата: {payment}.{holdLine}\nУсі деталі — у розділі «Мої замовлення».",
+    ru: "🛍 Заказ на покупку <b>{number}</b> оформлен!\n\n📦 {method}{addressLine}\n🗓 Получение: {handover}\n💳 К оплате: <b>{total}</b>\n\nОплата: {payment}.{holdLine}\nВсе детали — в разделе «Мои заказы».",
   },
   "sale.completed": {
     uk: "🛍 Замовлення <b>{number}</b> завершено. Дякуємо за покупку! 💜",
@@ -127,6 +131,10 @@ export const NOTIFICATION_TEXTS = {
     uk: "💰 Ціну замовлення <b>{number}</b> змінено. До сплати: <b>{total}</b>.",
     ru: "💰 Цена заказа <b>{number}</b> изменена. К оплате: <b>{total}</b>.",
   },
+  "sale.pickup_address": {
+    uk: "📍 Де забрати замовлення <b>{number}</b>:\n{address}\n\n🗓 {handover}\nЧекаємо на вас!",
+    ru: "📍 Где забрать заказ <b>{number}</b>:\n{address}\n\n🗓 {handover}\nЖдём вас!",
+  },
   "sale.pickup_details_changed": {
     uk: "📍 Оновлено адресу самовивозу для замовлення <b>{number}</b>:\n{address}",
     ru: "📍 Обновлён адрес самовывоза для заказа <b>{number}</b>:\n{address}",
@@ -143,6 +151,7 @@ export const SALE_TEXT_OF: Partial<Record<string, keyof typeof NOTIFICATION_TEXT
   "delivery.arrived": "sale.arrived",
   "booking.prices_changed": "sale.prices_changed",
   "pickup.details_changed": "sale.pickup_details_changed",
+  "pickup.address": "sale.pickup_address",
 };
 
 export type ClientNotificationKey = keyof typeof NOTIFICATION_TEXTS;
@@ -194,6 +203,9 @@ export const BOT_TEXTS = {
   },
   holdLine: { uk: "\n⏳ Оплатіть до {holdUntil}, інакше бронювання скасується автоматично.", ru: "\n⏳ Оплатите до {holdUntil}, иначе бронирование отменится автоматически." },
   returnPickup: { uk: "📍 Поверніть, будь ласка, за адресою: {address}", ru: "📍 Верните, пожалуйста, по адресу: {address}" },
+  /** Pickup without an address yet (D-084). */
+  addressLater: { uk: "📍 Адресу видачі надішлемо окремим повідомленням.", ru: "📍 Адрес выдачи пришлём отдельным сообщением." },
+  returnPickupLater: { uk: "📍 Адресу повернення надішлемо в цьому чаті.", ru: "📍 Адрес возврата пришлём в этом чате." },
   returnNovaPoshta: { uk: "🚚 Відправте посилку назад Новою Поштою не пізніше цього часу.", ru: "🚚 Отправьте посылку обратно Новой Почтой не позже этого времени." },
   methodPickup: { uk: "Самовивіз", ru: "Самовывоз" },
   methodNovaPoshta: { uk: "Нова Пошта", ru: "Новая Почта" },

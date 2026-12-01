@@ -176,7 +176,9 @@ export function RentalScreen({ id }: { id: string }) {
               {b.deliveryMethod === "PICKUP" ? (
                 <>
                   <p className="font-medium">{t("cart.pickup")}</p>
-                  {b.delivery?.pickupAddress && <Row label={t("rental.address")} value={b.delivery.pickupAddress} />}
+                  {b.delivery?.method === "PICKUP" && (b.delivery.pickupAddress
+                    ? <Row label={t("rental.address")} value={b.delivery.pickupAddress} />
+                    : <Row label={t("rental.address")} value={<span className="text-hint">{t("rental.addressLater")}</span>} />)}
                   {b.delivery?.pickupInstructions && <p className="text-sm text-hint">{b.delivery.pickupInstructions}</p>}
                 </>
               ) : (

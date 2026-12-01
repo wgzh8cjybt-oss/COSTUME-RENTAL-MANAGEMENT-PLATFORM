@@ -415,7 +415,9 @@ export function CartScreen() {
               </button>
             ))}
           </div>
-          {method === "PICKUP" && settings?.pickup.address && <p className="px-1 text-sm text-hint">{settings.pickup.address}</p>}
+          {method === "PICKUP" && (settings?.pickup.address
+            ? <p className="px-1 text-sm text-hint">{settings.pickup.address}</p>
+            : settings?.pickup.available && <p className="px-1 text-sm text-hint">{t("cart.addressLater")}</p>)}
         </Section>
 
         {!settings ? null : !bookingOpen ? (

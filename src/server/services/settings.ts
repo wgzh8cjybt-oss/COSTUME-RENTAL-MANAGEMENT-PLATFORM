@@ -234,7 +234,7 @@ export function requireBookingRules(settings: BusinessSettings, method: Delivery
   if (settings.buffers.afterHours === null) missing.push("buffers.afterHours");
   if (method === "PICKUP") {
     if (!settings.pickup.enabled) missing.push("pickup.enabled");
-    if (settings.pickup.address === null) missing.push("pickup.address");
+    // The address may be sent to each customer by staff after the order (owner 01.12.2026, D-084).
     if (settings.pickup.weekdays.length === 0) missing.push("pickup.weekdays");
     if (settings.pickup.openTime === null) missing.push("pickup.openTime");
     if (settings.pickup.closeTime === null) missing.push("pickup.closeTime");

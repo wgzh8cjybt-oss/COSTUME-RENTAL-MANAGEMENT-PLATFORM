@@ -32,6 +32,8 @@ export const Template = {
   OVERDUE: "booking.overdue",
   HOLD_EXPIRED: "booking.hold_expired",
   PICKUP_DETAILS_CHANGED: "pickup.details_changed",
+  /** Staff sent the pickup address for the first time (D-084): the customer was told it would come. */
+  PICKUP_ADDRESS: "pickup.address",
   RETURN_REMINDER: "return.reminder",
   SUPPORT_REPLY: "support.reply",
   ADMIN_SUPPORT_MESSAGE: "admin.support_message",

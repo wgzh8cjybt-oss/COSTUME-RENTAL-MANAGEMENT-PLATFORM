@@ -11,7 +11,9 @@ import { getStorage, type ObjectStorage } from "@/server/integrations/storage";
 import { parseInput } from "@/server/validation";
 import { audit } from "./audit";
 import { quantityPricesInput } from "./catalog";
+import { createUnit } from "./inventory";
 import { registerPhotoInTx } from "./media";
+import { getSettings, updateSettings } from "./settings";
 
 /**
  * The owner's own costumes (D-071): the 35 photos the owner sent in the chat on 30.11.2026, shipped with
@@ -496,4 +498,32 @@ export async function hideStarterExtraPhotos() {
     });
   }
   return { hidden: extra.length };
+}
+
+/**
+ * Owner 01.12.2026 (D-084), applied once: «добавь 1 экземпляр любому костюму» — one unit for «Дід Мороз
+ * (червоний)», the costume the owner tried in the cart (not inflatable, so no blower check is needed to book
+ * it); pickup Mon–Sat as before, «10:00–19:00», «шаг 1 час»; «12 часов» after a return; Nova Poshta «1 и 1».
+ * The pickup address stays empty: staff send it to each customer from the order (D-084).
+ */
+export async function applyOwnerSetup20261201() {
+  const db = getPrisma();
+  const costume = await db.product.findUnique({
+    where: { sku: "ADL-DIDMOROZ-01" },
+    select: { id: true, variants: { where: { isActive: true }, orderBy: { sortOrder: "asc" }, select: { id: true }, take: 1 }, _count: { select: { units: true } } },
+  });
+  if (!costume) return { ran: false as const }; // the owner's costumes are not there yet: next start
+  if (!(await claimOnce("setup.owner:2026-12-01", { costumes: 1 }))) return { ran: false as const };
+  const current = await getSettings();
+  await updateSettings(SYSTEM_ACTOR, {
+    pickup: { enabled: true, openTime: "10:00", closeTime: "19:00", slotMinutes: 60, weekdays: current.pickup.weekdays.length ? current.pickup.weekdays : [1, 2, 3, 4, 5, 6] },
+    buffers: { afterHours: 12 },
+    novaPoshta: { enabled: true, outboundTransitDays: 1, returnTransitDays: 1 },
+  });
+  let unit: string | null = null;
+  const variant = costume.variants[0];
+  if (costume._count.units === 0 && variant) {
+    unit = (await createUnit(SYSTEM_ACTOR, { productId: costume.id, variantId: variant.id, inventoryPrefix: "DIDMOROZ" })).inventoryNumber;
+  }
+  return { ran: true as const, unit };
 }
