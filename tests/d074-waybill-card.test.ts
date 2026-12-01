@@ -6,7 +6,8 @@ import { getPanelBooking, listTtnCards, performPanelAction } from "@/server/serv
 import { cancelBooking } from "@/server/services/booking";
 import { getCustomerCard } from "@/server/services/customers";
 import { updateSettings } from "@/server/services/settings";
-import { applyOwnerPriceSheets, importStarterCatalog } from "@/server/services/starter-catalog";
+import { applyOwnerPriceSheets, importStarterCatalog, publishStarterAtZero } from "@/server/services/starter-catalog";
+import { listProducts } from "@/server/services/storefront";
 import { updateProduct } from "@/server/services/catalog";
 import { book, configure, db, expectDomainError, makeCostume, makeCustomer, makeOwner, makeStaff, npBooking, pickupBooking, resetDb } from "./helpers";
 
@@ -168,5 +169,39 @@ describe("prices the owner sent in the chat (D-074)", () => {
     expect(await db().product.findUniqueOrThrow({ where: { id: created[0]!.productId } })).toMatchObject({
       dayPrice: 55_000, quantityPrices: [{ quantity: 2, dayPrice: 90_000 }, { quantity: 3, dayPrice: 120_000 }, { quantity: 4, dayPrice: 140_000 }],
     });
+  });
+});
+
+describe("owner: «Показать с ценой 0 грн» (D-075)", () => {
+  class MemoryStorage implements ObjectStorage {
+    async put() {}
+  }
+  beforeEach(async () => {
+    await resetDb();
+    setStorageOverride(new MemoryStorage());
+  });
+
+  it("the owner's drafts go to the client catalog at 0 UAH once; a set price stays; archived ones stay archived", async () => {
+    const owner = await makeOwner();
+    expect(await publishStarterAtZero()).toEqual({ published: [] }); // nothing there yet: waits, not marked
+    expect(await db().auditLog.count({ where: { action: "catalog.starter_publish_zero" } })).toBe(0);
+
+    const { created } = await importStarterCatalog(owner, { skus: ["INF-MOUSE-01", "INF-FROG-01", "ADL-SANTA-01"] });
+    await applyOwnerPriceSheets(); // the mouse: 500 UAH
+    const santa = created.find((c) => c.sku === "ADL-SANTA-01")!.productId;
+    await updateProduct(owner, { productId: santa, patch: { status: "ARCHIVED" } });
+
+    const res = await publishStarterAtZero(new Date("2026-12-01T10:00:00Z"));
+    expect(res.published.sort()).toEqual(["INF-FROG-01", "INF-MOUSE-01"]);
+    expect(await db().product.findUniqueOrThrow({ where: { sku: "INF-FROG-01" } })).toMatchObject({ status: "PUBLISHED", dayPrice: 0, deposit: 0 });
+    expect(await db().product.findUniqueOrThrow({ where: { sku: "INF-MOUSE-01" } })).toMatchObject({ status: "PUBLISHED", dayPrice: 50_000, deposit: 0 });
+    expect((await db().product.findUniqueOrThrow({ where: { id: santa } })).status).toBe("ARCHIVED");
+    expect((await listProducts({})).map((p) => p.slug).sort()).toEqual(["inf-frog-01", "inf-mouse-01"]);
+    expect(await publishStarterAtZero()).toEqual({ published: [] }); // once
+
+    // The owner then sets the real price in the panel as usual.
+    const frog = await db().product.findUniqueOrThrow({ where: { sku: "INF-FROG-01" } });
+    await updateProduct(owner, { productId: frog.id, patch: { dayPrice: 60_000, deposit: 150_000 } });
+    expect((await listProducts({})).find((p) => p.slug === "inf-frog-01")).toMatchObject({ priceFrom: 60_000, deposit: 150_000 });
   });
 });

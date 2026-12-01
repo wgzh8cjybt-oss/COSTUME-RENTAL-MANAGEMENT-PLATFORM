@@ -4,7 +4,7 @@ import { reconcileCardPayments } from "@/server/services/payments";
 import { adminBotApi, clientBotApi } from "@/server/integrations/telegram/bot-api";
 import { sendAdminNotifications, sendClientNotifications } from "./notification-sender";
 import { processDuePhotos } from "./photo-processor";
-import { applyOwnerPriceSheets, autoImportStarterCatalog } from "@/server/services/starter-catalog";
+import { applyOwnerPriceSheets, autoImportStarterCatalog, publishStarterAtZero } from "@/server/services/starter-catalog";
 import { claimJobs, completeJob, failJob, jobHandlers } from "./queue";
 import "./handlers"; // registers job handlers (stage 6C: delete group greetings)
 
@@ -77,6 +77,9 @@ export async function runWorkerLoop(shouldStop: () => boolean = () => false): Pr
     // Then the prices the owner sent in the chat, into what is still empty (D-074).
     .then(() => applyOwnerPriceSheets())
     .then((r) => r.filled.length > 0 && log({ ownerPrices: r }))
+    // Owner: «Показать с ценой 0 грн» — the costumes go to the client catalog at 0 UAH, once (D-075).
+    .then(() => publishStarterAtZero())
+    .then((r) => r.published.length > 0 && log({ starterPublished: r.published.length }))
     .catch((error: unknown) => console.error(JSON.stringify({ worker: "starter-catalog", error: error instanceof Error ? error.message : String(error) })));
   for (let tick = 0; !shouldStop(); tick++) {
     try {

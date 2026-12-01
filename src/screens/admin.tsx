@@ -509,7 +509,7 @@ function CatalogBody() {
               <div className="min-w-0 flex-1">
                 <p className="truncate font-semibold">{pick(p.name, locale)}</p>
                 <p className="text-sm text-hint">
-                  {p.sku} · {p.dayPrice === null ? <span className="text-warn">ціна не вказана</span> : `${formatMoney(p.dayPrice)} / доба`}
+                  {p.sku} · {p.dayPrice === null ? <span className="text-warn">ціна не вказана</span> : p.dayPrice === 0 ? <span className="text-warn">0 ₴ — вкажіть ціну</span> : `${formatMoney(p.dayPrice)} / доба`}
                   {p.deposit !== null ? ` · застава ${formatMoney(p.deposit)}` : ""}
                   {p.prepayment > 0 ? ` · завдаток ${formatMoney(p.prepayment)}` : ""}
                   {p.salePrice !== null ? ` · продаж ${formatMoney(p.salePrice)}` : ""}
@@ -957,9 +957,9 @@ type Run = (fn: () => Promise<unknown>, ok: string) => Promise<void>;
  */
 function Readiness({ product: p, liveUnits, priced }: { product: ProductFull; liveUnits: number; priced: boolean }) {
   const steps: Array<{ done: boolean; text: string; href?: string; hint?: string }> = [
-    priced
+    priced && p.dayPrice !== 0
       ? { done: true, text: "Назва, артикул, ціна й застава" }
-      : { done: false, text: "Ціна за добу й застава", href: "#product-form", hint: "у формі нижче → «Зберегти»" },
+      : { done: false, text: priced ? "Ціна за добу — зараз 0 ₴" : "Ціна за добу й застава", href: "#product-form", hint: "у формі нижче → «Зберегти»" },
     { done: p.variants.some((v) => v.isActive), text: "Розміри", href: "#sizes" },
     { done: liveUnits > 0, text: liveUnits > 0 ? `Екземпляри: ${liveUnits}` : "Екземпляри", href: "#units", hint: "без них не забронювати" },
     { done: p.photos.length > 0, text: p.photos.length > 0 ? `Фото: ${p.photos.length}` : "Фото", href: "#photos", hint: "клієнти бачать костюм на фото" },

@@ -346,3 +346,33 @@ export async function applyOwnerPriceSheets() {
   }
   return { filled };
 }
+
+/**
+ * Owner 01.12.2026: «Показать с ценой 0 грн» — the owner's costumes go into the client catalog right away, at
+ * 0 UAH a day and 0 UAH deposit; the owner then sets the real prices in the panel. Runs once per database,
+ * after the costumes are in; touches only drafts (archived or already published costumes stay as they are)
+ * and only empty money fields (the mouse keeps the owner's 500 UAH). Booking still needs units, which the
+ * owner adds, so nothing can be booked before the owner has seen the costume.
+ */
+export async function publishStarterAtZero(now = new Date()) {
+  const db = getPrisma();
+  const skus = [...STARTER_SKUS];
+  // Wait until the costumes are there (the first start after a deploy adds them just before this).
+  if ((await db.product.count({ where: { sku: { in: skus } } })) === 0) return { published: [] as string[] };
+  if (!(await claimOnce("catalog.starter_publish_zero", { costumes: skus.length }))) return { published: [] as string[] };
+  const drafts = await db.product.findMany({ where: { sku: { in: skus }, status: "DRAFT" }, select: { id: true, sku: true, dayPrice: true, deposit: true, publishedAt: true } });
+  const published: string[] = [];
+  for (const p of drafts) {
+    await withTransaction(async (tx) => {
+      await tx.product.update({
+        where: { id: p.id },
+        data: { dayPrice: p.dayPrice ?? 0, deposit: p.deposit ?? 0, status: "PUBLISHED", publishedAt: p.publishedAt ?? now },
+      });
+      await audit(tx, SYSTEM_ACTOR, "catalog.starter_publish", { type: "Product", id: p.id }, {
+        sku: p.sku, dayPrice: p.dayPrice ?? 0, deposit: p.deposit ?? 0, reason: "owner 01.12.2026: показать с ценой 0 грн",
+      });
+    });
+    published.push(p.sku);
+  }
+  return { published };
+}
