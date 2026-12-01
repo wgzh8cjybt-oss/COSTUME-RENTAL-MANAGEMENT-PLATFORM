@@ -5,7 +5,7 @@ import { useCallback, useState } from "react";
 import { api } from "@/client/api";
 import { useApp } from "@/client/app-context";
 import { useCart, type CartMode } from "@/client/cart";
-import { formatMoney, kyivToday, pick } from "@/client/format";
+import { formatDate, formatMoney, kyivToday, pick } from "@/client/format";
 import { haptic } from "@/client/telegram";
 import { useFetch } from "@/client/use-fetch";
 import { BottomBar, Button, Card, Chip, ErrorState, Notice, Screen, Section, Skeleton, Stepper, cx } from "@/ui/kit";
@@ -51,16 +51,19 @@ export function CostumeScreen({ slug }: { slug: string }) {
   /** «Орендувати» or «Купити» (D-066). */
   const [mode, setMode] = useState<CartMode>("RENT");
 
+  // The size shown before any tap is the first one: its free days load right away (before, the calendar waited
+  // for a size tap and stayed greyed out — owner 01.12.2026: «не нажималась дата», D-083).
+  const activeVariantId = variantId ?? product?.variants[0]?.id ?? null;
   const loadMonth = useCallback(
     (from: string, to: string) => {
-      if (!variantId) return;
+      if (!activeVariantId) return;
       setDays(undefined);
       api
-        .get<{ days: Array<{ date: string; free: boolean }> }>(`/api/storefront/calendar?variants=${variantId}&from=${from}&to=${to}`)
+        .get<{ days: Array<{ date: string; free: boolean }> }>(`/api/storefront/calendar?variants=${activeVariantId}&from=${from}&to=${to}`)
         .then((r) => setDays(Object.fromEntries(r.days.map((d) => [d.date, d.free]))))
         .catch(() => setDays({}));
     },
-    [variantId],
+    [activeVariantId],
   );
 
   if (error) {
@@ -232,8 +235,32 @@ export function CostumeScreen({ slug }: { slug: string }) {
 
         {variant && !buying && (
           <Section title={t("costume.calendar")}>
-            <RangeCalendar key={variant.id} start={null} end={null} minDate={kyivToday()} availability={days} onChange={() => undefined} onMonthChange={loadMonth} readOnly />
-            <p className="px-1 text-xs text-hint">{t("costume.calendarHint")}</p>
+            {/* The dates are picked right here and kept in the cart (owner 01.12.2026, D-083). */}
+            <RangeCalendar
+              key={variant.id}
+              start={cart.period.startDate}
+              end={cart.period.endDate}
+              minDate={kyivToday()}
+              availability={days}
+              onChange={(start, end) => {
+                haptic("light");
+                cart.setPeriod({
+                  startDate: start, endDate: end,
+                  ...(start !== cart.period.startDate ? { pickupTime: null } : {}),
+                  ...(end !== cart.period.endDate ? { returnTime: null } : {}),
+                });
+              }}
+              onMonthChange={loadMonth}
+            />
+            <p className="px-1 text-xs text-hint">
+              {days && Object.keys(days).length > 0 && !Object.values(days).some(Boolean)
+                ? t("costume.noFreeDates")
+                : cart.period.startDate && cart.period.endDate
+                  ? `${t("costume.datesChosen")}: ${formatDate(cart.period.startDate)} – ${formatDate(cart.period.endDate)}`
+                  : cart.period.startDate
+                    ? t("costume.pickEnd")
+                    : t("costume.pickDates")}
+            </p>
           </Section>
         )}
 
