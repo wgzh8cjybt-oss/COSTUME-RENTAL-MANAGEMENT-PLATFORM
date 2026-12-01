@@ -7,7 +7,7 @@ import { processDuePhotos } from "./photo-processor";
 import { trackActiveWaybills } from "@/server/services/nova-poshta";
 import { fillExampleTerms } from "@/server/services/texts";
 import {
-  applyOwnerPriceSheets, applyOwnerSetup20261201, approveStarterPhotos, autoImportStarterCatalog, hideStarterExtraPhotos, publishStarterAtZero,
+  applyOwnerPriceSheets, applyOwnerSetup20261201, applyTestPrices20261201, approveStarterPhotos, autoImportStarterCatalog, hideStarterExtraPhotos, publishStarterAtZero,
 } from "@/server/services/starter-catalog";
 import { claimJobs, completeJob, failJob, jobHandlers } from "./queue";
 import "./handlers"; // registers job handlers (stage 6C: delete group greetings)
@@ -112,6 +112,9 @@ export async function runWorkerLoop(shouldStop: () => boolean = () => false): Pr
     // Pickup hours, cleaning time, Nova Poshta days and one unit to try an order (owner 01.12, D-084).
     .then(() => applyOwnerSetup20261201())
     .then((r) => r.ran && log({ ownerSetup: r }))
+    // 1 ₴ instead of 0 and as the sale price, to try buying and the order form (owner 01.12, D-085).
+    .then(() => applyTestPrices20261201())
+    .then((r) => r.ran && log({ testPrices: r }))
     .catch((error: unknown) => console.error(JSON.stringify({ worker: "starter-catalog", error: error instanceof Error ? error.message : String(error) })));
   // Owner: «пропиши условия, хотя бы пример» — example terms where nothing is written yet, once (D-081).
   void fillExampleTerms()

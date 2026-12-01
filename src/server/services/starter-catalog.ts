@@ -10,7 +10,7 @@ import { DomainError } from "@/server/errors";
 import { getStorage, type ObjectStorage } from "@/server/integrations/storage";
 import { parseInput } from "@/server/validation";
 import { audit } from "./audit";
-import { quantityPricesInput } from "./catalog";
+import { quantityPricesInput, updateProduct } from "./catalog";
 import { createUnit } from "./inventory";
 import { registerPhotoInTx } from "./media";
 import { getSettings, updateSettings } from "./settings";
@@ -526,4 +526,29 @@ export async function applyOwnerSetup20261201() {
     unit = (await createUnit(SYSTEM_ACTOR, { productId: costume.id, variantId: variant.id, inventoryPrefix: "DIDMOROZ" })).inventoryNumber;
   }
   return { ran: true as const, unit };
+}
+
+/**
+ * Owner 01.12.2026 (D-085): «Поставим пока все минимальную цену 1, чтобы была возможность протестировать покупку и
+ * заполнение данных» — once: 1 ₴ a day where the rental price is 0, and 1 ₴ as the sale price where there is none.
+ * Prices the owner set (the mouse: 500 ₴) and deposits stay; the owner changes them in the panel as usual.
+ */
+export async function applyTestPrices20261201() {
+  const db = getPrisma();
+  const costumes = await db.product.findMany({
+    where: { kind: "COSTUME", status: { not: "ARCHIVED" } },
+    select: { id: true, dayPrice: true, salePrice: true },
+  });
+  if (costumes.length === 0) return { ran: false as const };
+  if (!(await claimOnce("catalog.test_prices:2026-12-01", { costumes: costumes.length }))) return { ran: false as const };
+  let rent = 0;
+  let sale = 0;
+  for (const c of costumes) {
+    const patch = { ...(c.dayPrice === 0 ? { dayPrice: 100 } : {}), ...(c.salePrice === null ? { salePrice: 100 } : {}) };
+    if (Object.keys(patch).length === 0) continue;
+    await updateProduct(SYSTEM_ACTOR, { productId: c.id, patch });
+    if ("dayPrice" in patch) rent++;
+    if ("salePrice" in patch) sale++;
+  }
+  return { ran: true as const, rent, sale };
 }
