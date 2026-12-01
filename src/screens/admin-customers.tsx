@@ -10,7 +10,7 @@ import { IconMegaphone } from "@/ui/icons";
 import { Badge, Button, Card, Chip, EmptyState, ErrorState, Notice, Row, Section, Skeleton, TextArea, TextInput } from "@/ui/kit";
 import { BookingStatusBadge } from "@/ui/status";
 import { AdminShell, useMe } from "./admin";
-import { AccessDenied } from "./admin-panel";
+import { AccessDenied, TtnCover, type WaybillDraft } from "./admin-panel";
 
 /**
  * Customer base and broadcasts for the owner (stage 6C, D-058). Everything here needs the
@@ -130,6 +130,8 @@ type CustomerCard = {
     recipient: { name: string | null; phone: string | null; city: string | null; warehouse: string | null } | null;
   } | null;
   consentHistory: Array<{ consent: boolean; at: string; via: string | null }>;
+  /** The TTN card of the latest Nova Poshta order still to be sent — already filled (D-074). */
+  ttnCard: { bookingId: string; number: string; draft: WaybillDraft } | null;
 };
 
 const VIA: Record<string, string> = {
@@ -151,7 +153,7 @@ function CustomerCardBody({ id }: { id: string }) {
   if (!me.can.customers) return <AccessDenied text="Базу клієнтів бачить власник." />;
   if (res.error) return <ErrorState text={res.error.code === "NOT_FOUND" ? "Клієнта не знайдено або дані видалено на його прохання." : undefined} onRetry={res.reload} />;
   if (!res.data) return <Skeleton className="h-64" />;
-  const { customer: c, groups, bookings, consentHistory, checkout } = res.data;
+  const { customer: c, groups, bookings, consentHistory, checkout, ttnCard } = res.data;
   const phone = c.phone ?? c.bookingPhone;
   return (
     <div className="space-y-4">
@@ -181,6 +183,17 @@ function CustomerCardBody({ id }: { id: string }) {
               <Row label="Отримання" value="самовивіз" />
             )}
           </Card>
+        </Section>
+      )}
+      {ttnCard && (
+        // Ready by itself from the checkout data, like «Дані з оформлення» (owner 01.12.2026, D-074).
+        <Section title={`Картка ТТН · ${ttnCard.number}`}>
+          <div className="space-y-2">
+            <TtnCover d={ttnCard.draft} />
+            <Link href={`/admin/orders/${ttnCard.bookingId}/ttn`} className="block">
+              <Button block variant="secondary">📦 Відкрити картку ТТН</Button>
+            </Link>
+          </div>
         </Section>
       )}
       <Section title="Розсилка">
@@ -225,7 +238,7 @@ function CustomerCardBody({ id }: { id: string }) {
                   </Link>
                   {b.ttn && (
                     // The TTN card of this order, right from the client card (owner 01.12.2026, D-074).
-                    <Link href={`/admin/orders/${b.id}?ttn=1`} className="mt-3 flex items-center justify-between gap-3 rounded-2xl bg-accent-soft px-3 py-2.5 active:opacity-70">
+                    <Link href={`/admin/orders/${b.id}/ttn`} className="mt-3 flex items-center justify-between gap-3 rounded-2xl bg-accent-soft px-3 py-2.5 active:opacity-70">
                       <span className="shrink-0 whitespace-nowrap font-semibold text-accent">📦 Картка ТТН</span>
                       <span className="text-right text-xs text-hint">
                         {b.ttn.number ? <span className="font-mono font-semibold text-fg">№ {b.ttn.number}</span> : b.ttn.filled ? "заповнена · номера ще немає" : "заповнити"}

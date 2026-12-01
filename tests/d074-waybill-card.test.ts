@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cardButtons } from "@/bots/admin/card";
 import { setStorageOverride, type ObjectStorage } from "@/server/integrations/storage";
 import { getAdminBooking } from "@/server/services/admin-queries";
-import { getPanelBooking, performPanelAction } from "@/server/services/admin-panel";
+import { getPanelBooking, listTtnCards, performPanelAction } from "@/server/services/admin-panel";
 import { cancelBooking } from "@/server/services/booking";
 import { getCustomerCard } from "@/server/services/customers";
 import { updateSettings } from "@/server/services/settings";
@@ -99,7 +99,38 @@ describe("TTN card (D-074)", () => {
 
     const buttons = JSON.stringify(cardButtons((await getAdminBooking(owner, bookingId))!, owner));
     expect(buttons).toContain("📦 Картка ТТН");
-    expect(buttons).toContain(`https://panel.example.test/admin/orders/${bookingId}?ttn=1`);
+    expect(buttons).toContain(`https://panel.example.test/admin/orders/${bookingId}/ttn`);
+  });
+});
+
+describe("TTN cards on their own: the orders tab list and the client card (D-074)", () => {
+  beforeEach(resetDb);
+
+  it("«📦 ТТН» lists Nova Poshta orders still to be sent with what each card lacks; a sent one leaves; the client card shows it ready", async () => {
+    const owner = await makeOwner();
+    await configure(owner, {
+      novaPoshta: { payer: "RECIPIENT", senderName: "ФОП Тест", senderPhone: "+380501112233", senderCity: "Київ", senderWarehouse: "Відділення №5" },
+    });
+    const costume = await makeCostume(owner, { units: 3 });
+    const customer = await makeCustomer();
+    const np = await book(customer, npBooking(costume.variant()));
+    await book(customer, pickupBooking(costume.variant(), { pickupAt: "2026-12-26T10:00", returnAt: "2026-12-27T10:00" }));
+
+    let cards = await listTtnCards(owner);
+    expect(cards).toHaveLength(1); // pickup has no TTN
+    expect(cards[0]).toMatchObject({ id: np.bookingId, number: np.number, city: "Київ", warehouse: "Відділення №1", sendDate: "2026-12-19" });
+    expect(cards[0]!.missing).toEqual(["parcel.weight", "parcel.seats"]); // everything else filled by itself
+
+    // The client card shows the same card, already filled from the checkout data.
+    const client = await getCustomerCard(owner, customer.customerId);
+    expect(client.ttnCard).toMatchObject({ bookingId: np.bookingId, number: np.number, draft: { recipient: { name: "Олена Тест", city: "Київ" } } });
+
+    await performPanelAction(owner, np.bookingId, { type: "parcel", weightG: 2_000, seats: 1 });
+    cards = await listTtnCards(owner);
+    expect(cards[0]!.missing).toEqual([]); // ready
+    await performPanelAction(owner, np.bookingId, { type: "waybill", direction: "OUTBOUND", number: "20450000000099" });
+    expect(await listTtnCards(owner)).toEqual([]); // sent: nothing left to create
+    await expectDomainError(listTtnCards(await makeCustomer() as never), "FORBIDDEN");
   });
 });
 

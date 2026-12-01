@@ -18,7 +18,7 @@ import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, InfoTip, Noti
 import { Photo } from "@/ui/photo";
 import { BookingStatusBadge, DepositBadge, PaymentBadge } from "@/ui/status";
 import { HELP } from "./admin-help";
-import { AccessDenied, BusinessSettings, LoginForm, type Me, OrderActions, type PanelBooking, ProfileCard, roleLabel, TeamBody } from "./admin-panel";
+import { AccessDenied, BusinessSettings, LoginForm, type Me, OrderActions, type PanelBooking, ProfileCard, roleLabel, TeamBody, TtnCardPanel } from "./admin-panel";
 
 /**
  * Owner / staff panel (stage 6B, D-057). Opened from the admin bot (menu button «Панель»).
@@ -142,8 +142,46 @@ function KindTag({ kind }: { kind: "RENTAL" | "SALE" }) {
 }
 
 const GROUPS = [
-  ["new", "Нові"], ["toShip", "До видачі"], ["active", "Активні"], ["returns", "Повернення"], ["overdue", "Прострочені"], ["inspection", "Перевірка"],
+  ["new", "Нові"], ["ttn", "📦 ТТН"], ["toShip", "До видачі"], ["active", "Активні"], ["returns", "Повернення"], ["overdue", "Прострочені"],
+  ["inspection", "Перевірка"],
 ] as const;
+
+/** What a TTN card still lacks, in words (D-074). */
+const TTN_MISSING: Record<string, string> = {
+  "recipient.name": "ПІБ одержувача", "recipient.phone": "телефон одержувача", "recipient.city": "місто", "recipient.warehouse": "відділення",
+  "sender.name": "відправник", "sender.phone": "відправник", "sender.city": "відправник", "sender.warehouse": "відправник",
+  payer: "платник", declaredValue: "вартість", sendDate: "дата", "parcel.weight": "вага", "parcel.seats": "місця",
+};
+const missingText = (keys: string[]) => [...new Set(keys.map((k) => TTN_MISSING[k] ?? k))].join(", ");
+
+type TtnRow = { id: string; number: string; kind: "RENTAL" | "SALE"; contactName: string; sendDate: string | null; city: string | null; warehouse: string | null; missing: string[] };
+
+/** «📦 ТТН»: Nova Poshta orders still to be sent, each with its TTN card — ready, or what it lacks. */
+function TtnList() {
+  const query = useFetch<{ cards: TtnRow[] }>("/api/admin/ttn");
+  if (query.error) return <ErrorState onRetry={query.reload} />;
+  if (!query.data) return <Skeleton className="h-28" />;
+  if (query.data.cards.length === 0) return <EmptyState title="Немає ТТН до створення" text="Тут з’являються замовлення з Новою Поштою, які ще не відправлено." />;
+  return (
+    <ul className="space-y-3">
+      {query.data.cards.map((c) => (
+        <li key={c.id}>
+          <Link href={`/admin/orders/${c.id}/ttn`} className="block rounded-3xl bg-section p-4 active:scale-[0.99]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2 font-bold">{c.number} <KindTag kind={c.kind} /></span>
+              {c.missing.length === 0 ? <Badge tone="ok">готова</Badge> : <Badge tone="warn">заповнити</Badge>}
+            </div>
+            <p className="mt-1 truncate text-[15px]">{c.contactName}</p>
+            <p className="text-sm text-hint">
+              {c.sendDate ? `відправити ${formatDate(c.sendDate)} · ` : ""}{[c.city, c.warehouse].filter(Boolean).join(", ") || "адреса не вказана"}
+            </p>
+            {c.missing.length > 0 && <p className="mt-1 text-xs text-warn">Не вистачає: {missingText(c.missing)}</p>}
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 const periodOf = (b: { pickupAt: string | null; returnAt: string | null; startDate: string; endDate: string }) =>
   b.pickupAt && b.returnAt ? `${formatDateTime(b.pickupAt)} – ${formatDateTime(b.returnAt)}` : `${formatDate(b.startDate)} – ${formatDate(b.endDate)}`;
@@ -160,7 +198,8 @@ function OrdersBody() {
   const me = useMe();
   const [group, setGroup] = useState<string>("new");
   const [q, setQ] = useState("");
-  const query = useFetch<{ bookings: BookingRow[] }>(me ? (q.trim().length >= 2 ? `/api/admin/bookings?q=${encodeURIComponent(q.trim())}` : `/api/admin/bookings?group=${group}`) : null);
+  const ttn = !q.trim() && group === "ttn";
+  const query = useFetch<{ bookings: BookingRow[] }>(me && !ttn ? (q.trim().length >= 2 ? `/api/admin/bookings?q=${encodeURIComponent(q.trim())}` : `/api/admin/bookings?group=${group}`) : null);
   if (!me) return null;
   return (
     <div className="space-y-4">
@@ -172,6 +211,7 @@ function OrdersBody() {
           ))}
         </div>
       )}
+      {ttn && <TtnList />}
       {query.error && <ErrorState onRetry={query.reload} />}
       {query.loading && <Skeleton className="h-28" />}
       {query.data?.bookings.length === 0 && <EmptyState title="Порожньо" text="Тут немає замовлень." />}
@@ -218,6 +258,43 @@ type OrderData = Omit<PanelBooking, "booking"> & {
   /** The other order from the same cart (rental + purchase, D-066). */
   linked?: Array<{ id: string; number: string; kind: "RENTAL" | "SALE"; status: string }>;
 };
+
+/** «Картка ТТН» on its own page (owner 01.12.2026: «готова и заполнена отдельно, как клиентская», D-074). */
+export function AdminTtnScreen({ id }: { id: string }) {
+  return (
+    <AdminShell title="Картка ТТН" back>
+      <TtnBody id={id} />
+    </AdminShell>
+  );
+}
+
+function TtnBody({ id }: { id: string }) {
+  const me = useMe();
+  const query = useFetch<OrderData>(me ? `/api/admin/bookings/${id}` : null);
+  const [fresh, setFresh] = useState<OrderData | null>(null);
+  const data = fresh && fresh.booking.id === id ? fresh : query.data;
+  if (!me) return null;
+  if (query.error && !data) return <ErrorState onRetry={query.reload} />;
+  if (!data) return <Skeleton className="h-64" />;
+  const b = data.booking;
+  return (
+    <div className="space-y-4">
+      <Card className="space-y-1">
+        <Row label="Замовлення" value={<Link href={`/admin/orders/${b.id}`} className="font-semibold text-link">{b.number}</Link>} />
+        <Row label="Клієнт" value={b.contactName} />
+        <Row label="Телефон" value={<a className="text-link" href={`tel:${b.contactPhone}`}>{b.contactPhone}</a>} />
+      </Card>
+      {data.waybillDraft ? (
+        <TtnCardPanel data={data as unknown as PanelBooking} onChange={(d) => setFresh(d as unknown as OrderData)} />
+      ) : (
+        <EmptyState
+          title="Картки ТТН немає"
+          text={b.deliveryMethod === "PICKUP" ? "Це самовивіз — ТТН не потрібна." : "Замовлення вже закрите — номери ТТН є в картці замовлення."}
+        />
+      )}
+    </div>
+  );
+}
 
 export function AdminOrderScreen({ id }: { id: string }) {
   return (

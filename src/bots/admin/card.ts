@@ -145,7 +145,7 @@ export function cardButtons({ booking: b, balances }: AdminBooking, actor: Actor
   const logistics: InlineButton[] = [];
   const open = status !== "COMPLETED" && status !== "CANCELLED";
   // The TTN card in the panel (D-074): the customer's checkout data is already in it; check, fill, copy.
-  const ttnCard = miniAppUrl(`/admin/orders/${id}?ttn=1`);
+  const ttnCard = miniAppUrl(`/admin/orders/${id}/ttn`);
   if (open && b.deliveryMethod === "NOVA_POSHTA" && ttnCard) logistics.push({ text: "📦 Картка ТТН", web_app: { url: ttnCard } });
   if (open && b.deliveryMethod === "NOVA_POSHTA") logistics.push({ text: "🧾 Додати ТТН", callback_data: `a:ttn:${id}` });
   if (open && b.deliveryMethod === "PICKUP") logistics.push({ text: "📍 Адреса видачі", callback_data: `a:addr:${id}` });

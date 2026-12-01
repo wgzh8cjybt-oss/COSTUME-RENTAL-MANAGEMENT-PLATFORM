@@ -6,6 +6,7 @@ import { getPrisma } from "@/server/db/client";
 import type { Tx } from "@/server/db/tx";
 import { DomainError } from "@/server/errors";
 import { parseInput } from "@/server/validation";
+import { customerTtnCard } from "./admin-panel";
 
 /**
  * Customer base (stage 6C, D-058): questionnaire answers, marketing consent, erasure on request,
@@ -242,7 +243,10 @@ export async function getCustomerCard(actor: Actor, id: string) {
     select: { action: true, createdAt: true, data: true },
   });
   const finance = hasPermission(actor, Permission.FINANCE);
+  // Already filled from the checkout data (D-074): the client card shows it ready, like «Дані з оформлення».
+  const ttnCard = hasPermission(actor, Permission.BOOKINGS_MANAGE) ? await customerTtnCard(c.id) : null;
   return {
+    ttnCard,
     customer: {
       id: c.id,
       name: customerName(c),

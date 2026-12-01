@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { BookingStatus } from "@/generated/prisma/enums";
 import { getPrisma } from "@/server/db/client";
 import type { Actor } from "@/server/auth/actor";
-import { hasPermission, Permission } from "@/server/auth/permissions";
+import { authorize, hasPermission, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
 import { parseInput } from "@/server/validation";
 import { getAdminBooking } from "./admin-queries";
@@ -187,4 +187,54 @@ export async function performPanelAction(actor: Actor, bookingId: string, raw: P
       return res.completed ? { note: "completed" } : {};
     }
   }
+}
+
+/** Nova Poshta orders that still have to be sent (no outbound TTN yet). */
+const TTN_OPEN: BookingStatus[] = ["NEW_REQUEST", "RESERVED", "AWAITING_PAYMENT", "PREPARING", "READY_TO_SHIP"];
+const TTN_SELECT = {
+  id: true, number: true, kind: true, status: true, contactName: true, contactPhone: true, startDate: true, endDate: true,
+  depositAmount: true, saleAmount: true,
+  items: {
+    where: { isActive: true },
+    select: {
+      quantity: true, product: { select: { name: true } }, variant: { select: { sizeLabel: true } },
+      units: { where: { isActive: true }, select: { unit: { select: { inventoryNumber: true } } } },
+    },
+  },
+  delivery: { include: { waybills: { where: { isActive: true } } } },
+} as const;
+
+/**
+ * «📦 ТТН» on the orders tab (D-074, owner 01.12.2026: «готова и заполнена отдельно»): every Nova Poshta order
+ * still to be sent, with its TTN card — already filled from the customer's checkout data and the settings —
+ * and what it still lacks (usually only weight and seats after packing). Soonest to send first.
+ */
+export async function listTtnCards(actor: Actor) {
+  await authorize(actor, Permission.BOOKINGS_MANAGE, "admin.ttn_list");
+  const settings = await getSettings();
+  const rows = await getPrisma().booking.findMany({
+    where: { deliveryMethod: "NOVA_POSHTA", status: { in: TTN_OPEN }, delivery: { waybills: { none: { isActive: true, direction: "OUTBOUND" } } } },
+    select: TTN_SELECT,
+    orderBy: [{ startDate: "asc" }, { createdAt: "asc" }],
+    take: 100,
+  });
+  return rows.map((b) => {
+    const d = buildWaybillDraft(b, settings.novaPoshta, { charged: 0, netPaid: 0, depositReceived: 0 }, novaPoshtaApiStatus());
+    return {
+      id: b.id, number: b.number, kind: b.kind, status: b.status, contactName: b.contactName,
+      sendDate: d.sendDate, city: d.recipient.city, warehouse: d.recipient.warehouse, missing: d.missing,
+    };
+  });
+}
+
+/** The TTN card of a customer's latest Nova Poshta order still to be sent — for the client card (D-074). */
+export async function customerTtnCard(customerId: string) {
+  const settings = await getSettings();
+  const b = await getPrisma().booking.findFirst({
+    where: { customerId, deliveryMethod: "NOVA_POSHTA", status: { in: [...TTN_OPEN, "SHIPPED_TO_CUSTOMER"] } },
+    select: TTN_SELECT,
+    orderBy: { createdAt: "desc" },
+  });
+  if (!b) return null;
+  return { bookingId: b.id, number: b.number, draft: buildWaybillDraft(b, settings.novaPoshta, { charged: 0, netPaid: 0, depositReceived: 0 }, novaPoshtaApiStatus()) };
 }

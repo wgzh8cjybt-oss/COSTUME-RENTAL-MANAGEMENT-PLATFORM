@@ -154,16 +154,15 @@ function statusAction(s: string, b: PanelBooking["booking"]): string {
   return STATUS_ACTION[s] ?? s;
 }
 
-export function OrderActions({ data, onChange }: { data: PanelBooking; onChange: (d: PanelBooking) => void }) {
-  const { actions: a, booking: b } = data;
-  const sale = b.kind === "SALE";
+/** Runs an order action and hands back the fresh card (one place for the order page and the TTN page). */
+function usePanelAct(bookingId: string, onChange: (d: PanelBooking) => void) {
   const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const act = async (body: Record<string, unknown>, ok: string) => {
     setBusy(true);
     setMsg(null);
     try {
-      const fresh = await api.post<PanelBooking>(`/api/admin/bookings/${b.id}`, body);
+      const fresh = await api.post<PanelBooking>(`/api/admin/bookings/${bookingId}`, body);
       haptic("success");
       const note = fresh.result?.note;
       const penalty = note?.startsWith("penalty:") ? ` Нараховано штраф ${formatMoney(Number(note.split(":")[1]))}.` : "";
@@ -178,6 +177,48 @@ export function OrderActions({ data, onChange }: { data: PanelBooking; onChange:
       setBusy(false);
     }
   };
+  return { act, busy, msg };
+}
+
+/**
+ * The TTN card with what can be done with it (D-074): on the order page and on its own page «Картка ТТН».
+ * It is filled by itself from the customer's checkout data and the settings; staff only check it and add
+ * weight and seats after packing.
+ */
+export function TtnCardPanel({ data, onChange }: { data: PanelBooking; onChange: (d: PanelBooking) => void }) {
+  const { actions: a, booking: b } = data;
+  const { act, busy, msg } = usePanelAct(b.id, onChange);
+  if (!data.waybillDraft) return null;
+  const draft = data.waybillDraft;
+  return (
+    <div className="space-y-3">
+      {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+      <WaybillSection
+        draft={draft}
+        number={b.number}
+        parcel={
+          a.waybill ? (
+            <ParcelForm
+              key={`${draft.parcel.weightG}:${draft.parcel.seats}`}
+              weightG={draft.parcel.weightG}
+              seats={draft.parcel.seats}
+              busy={busy}
+              onSubmit={(weightG, seats) => act({ type: "parcel", weightG, seats }, "Вагу й місця збережено.")}
+            />
+          ) : null
+        }
+        form={a.waybill ? <WaybillForm busy={busy} rental={b.kind !== "SALE"} onSubmit={(direction, number) => act({ type: "waybill", direction, number }, "ТТН збережено.")} /> : null}
+        busy={busy}
+        onSaveCard={a.waybill ? (body) => act({ type: "waybillCard", ...body }, "Картку ТТН збережено.") : undefined}
+      />
+    </div>
+  );
+}
+
+export function OrderActions({ data, onChange }: { data: PanelBooking; onChange: (d: PanelBooking) => void }) {
+  const { actions: a, booking: b } = data;
+  const sale = b.kind === "SALE";
+  const { act, busy, msg } = usePanelAct(b.id, onChange);
 
   return (
     <div className="space-y-4">
@@ -194,26 +235,7 @@ export function OrderActions({ data, onChange }: { data: PanelBooking; onChange:
         </Section>
       )}
       {a.inspect.map((u) => <InspectForm key={u.unitId} unit={u} busy={busy} onSubmit={(body) => act({ type: "inspect", unitId: u.unitId, ...body }, `Огляд ${u.inventoryNumber} збережено.`)} />)}
-      {data.waybillDraft && (
-        <WaybillSection
-          draft={data.waybillDraft}
-          number={b.number}
-          parcel={
-            a.waybill ? (
-              <ParcelForm
-                key={`${data.waybillDraft.parcel.weightG}:${data.waybillDraft.parcel.seats}`}
-                weightG={data.waybillDraft.parcel.weightG}
-                seats={data.waybillDraft.parcel.seats}
-                busy={busy}
-                onSubmit={(weightG, seats) => act({ type: "parcel", weightG, seats }, "Вагу й місця збережено.")}
-              />
-            ) : null
-          }
-          form={a.waybill ? <WaybillForm busy={busy} rental={!sale} onSubmit={(direction, number) => act({ type: "waybill", direction, number }, "ТТН збережено.")} /> : null}
-          busy={busy}
-          onSaveCard={a.waybill ? (body) => act({ type: "waybillCard", ...body }, "Картку ТТН збережено.") : undefined}
-        />
-      )}
+      {data.waybillDraft && <TtnCardPanel data={data} onChange={onChange} />}
       {a.money && <MoneyForm data={data} busy={busy} onSubmit={act} />}
       {a.prices && sale && <SalePriceForm key={b.saleAmount} data={data} busy={busy} onSubmit={act} />}
       {a.prices && !sale && <PricesForm key={`${b.rentAmount}:${b.depositAmount}:${b.prepaymentAmount}`} data={data} busy={busy} onSubmit={act} />}
@@ -495,7 +517,7 @@ function CoverField({ label, value, missing }: { label: string; value: React.Rea
  * The TTN card as a waybill «обкладинка» (owner 01.12.2026, D-074): sender and recipient side by side, the
  * parcel below, the TTN number on top — empty until it is created (by hand now, through the API later).
  */
-function TtnCover({ d }: { d: WaybillDraft }) {
+export function TtnCover({ d }: { d: WaybillDraft }) {
   const place = (p: WaybillParty) => [p.city, p.warehouse].filter(Boolean).join(", ");
   const side = (title: string, p: WaybillParty) => (
     <div className="min-w-0 space-y-1.5 p-3">
