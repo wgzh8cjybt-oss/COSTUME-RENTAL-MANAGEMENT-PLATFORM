@@ -528,27 +528,55 @@ export async function applyOwnerSetup20261201() {
   return { ran: true as const, unit };
 }
 
+/** The model part of an SKU («ADL-SANTA-01» → «SANTA-01»): the inventory number of its first unit is «SANTA-01-001». */
+const modelOf = (sku: string) => sku.replace(/^[A-Z]{2,4}-/, "");
+
 /**
- * Owner 01.12.2026 (D-085): «Поставим пока все минимальную цену 1, чтобы была возможность протестировать покупку и
- * заполнение данных» — once: 1 ₴ a day where the rental price is 0, and 1 ₴ as the sale price where there is none.
- * Prices the owner set (the mouse: 500 ₴) and deposits stay; the owner changes them in the panel as usual.
+ * Owner 01.12.2026, applied once (D-085, D-086): «поставим пока все минимальную цену 1, чтобы протестировать покупку
+ * и заполнение данных», then «Сделай всем как мышке» and «я и в мышке не могу на дату нажать… дорабатывай все»:
+ * - every costume still at 0 ₴ a day gets the mouse's rental prices (the owner's sheet: 500 ₴; 2–4 for 900/1200/1400);
+ * - every costume without a sale price gets 1 ₴, to try buying;
+ * - every costume without a unit gets one (MODEL-001); an inflatable one is marked «вентилятор перевірено» on the
+ *   owner's word for this test (without it an inflatable cannot be booked) — the owner checks the blower before
+ *   handing it out and changes the status in the panel.
+ * Prices the owner set and deposits stay; everything is changed in the panel as usual afterwards.
  */
-export async function applyTestPrices20261201() {
+export async function prepareCatalogForTesting20261201(now = new Date()) {
   const db = getPrisma();
+  const mouse = await db.product.findUnique({ where: { sku: "INF-MOUSE-01" }, select: { dayPrice: true, quantityPrices: true } });
+  if (!mouse?.dayPrice) return { ran: false as const }; // the mouse and its price are not there yet: next start
   const costumes = await db.product.findMany({
     where: { kind: "COSTUME", status: { not: "ARCHIVED" } },
-    select: { id: true, dayPrice: true, salePrice: true },
+    orderBy: { sku: "asc" },
+    select: {
+      id: true, sku: true, isInflatable: true, dayPrice: true, salePrice: true, quantityPrices: true,
+      variants: { where: { isActive: true }, orderBy: { sortOrder: "asc" }, take: 1, select: { id: true } },
+      _count: { select: { units: true } },
+    },
   });
-  if (costumes.length === 0) return { ran: false as const };
-  if (!(await claimOnce("catalog.test_prices:2026-12-01", { costumes: costumes.length }))) return { ran: false as const };
-  let rent = 0;
-  let sale = 0;
+  if (!(await claimOnce("catalog.ready_for_testing:2026-12-01", { costumes: costumes.length }))) return { ran: false as const };
+  const tiers = Array.isArray(mouse.quantityPrices) ? (mouse.quantityPrices as Array<{ quantity: number; dayPrice: number }>) : [];
+  const result = { rent: 0, sale: 0, units: [] as string[] };
   for (const c of costumes) {
-    const patch = { ...(c.dayPrice === 0 ? { dayPrice: 100 } : {}), ...(c.salePrice === null ? { salePrice: 100 } : {}) };
-    if (Object.keys(patch).length === 0) continue;
-    await updateProduct(SYSTEM_ACTOR, { productId: c.id, patch });
-    if ("dayPrice" in patch) rent++;
-    if ("salePrice" in patch) sale++;
+    const unpriced = c.dayPrice === 0 || c.dayPrice === null;
+    const noTiers = !Array.isArray(c.quantityPrices) || c.quantityPrices.length === 0;
+    const patch = {
+      ...(unpriced ? { dayPrice: mouse.dayPrice, ...(noTiers && tiers.length ? { quantityPrices: tiers } : {}) } : {}),
+      ...(c.salePrice === null ? { salePrice: 100 } : {}),
+    };
+    if (Object.keys(patch).length) await updateProduct(SYSTEM_ACTOR, { productId: c.id, patch });
+    if (unpriced) result.rent++;
+    if ("salePrice" in patch) result.sale++;
+    const variant = c.variants[0];
+    if (c._count.units === 0 && variant) {
+      const unit = await createUnit(SYSTEM_ACTOR, {
+        productId: c.id, variantId: variant.id, inventoryNumber: `${modelOf(c.sku)}-001`, acquiredAt: now,
+        ...(c.isInflatable
+          ? { techStatus: "OK" as const, notes: "Вентилятор відмічено «перевірено» для тесту за вказівкою власника 01.12.2026 — перевірте перед видачею." }
+          : {}),
+      });
+      result.units.push(unit.inventoryNumber);
+    }
   }
-  return { ran: true as const, rent, sale };
+  return { ran: true as const, ...result };
 }
