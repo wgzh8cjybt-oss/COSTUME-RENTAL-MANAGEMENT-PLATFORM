@@ -13,6 +13,8 @@ import { addWaybill, updatePickupDetails } from "./delivery";
 import { prepaymentDue, recordDepositReceived, recordPayment, recordPrepayment, refundDeposit, withholdDeposit } from "./ledger";
 import { inspectUnit } from "./returns";
 import { getSettings } from "./settings";
+import { buildWaybillDraft } from "./waybill-draft";
+import { novaPoshtaApiStatus } from "@/server/integrations/nova-poshta/status";
 
 /**
  * Owner / staff panel: booking card with the actions this person may perform (D-057).
@@ -77,6 +79,8 @@ export async function getPanelBooking(actor: Actor, bookingId: string) {
         PRE_HANDOVER.includes(status) || status === "PREPARING" || status === "READY_TO_SHIP"),
     },
     notifications,
+    /** Everything for the Nova Poshta waybill, to copy into the NP app now / send via the API later (D-069). */
+    waybillDraft: open && b.deliveryMethod === "NOVA_POSHTA" ? buildWaybillDraft(b, settings.novaPoshta, balances, novaPoshtaApiStatus()) : null,
   };
 }
 

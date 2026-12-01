@@ -33,7 +33,7 @@ import { claimInboundEvent } from "@/server/services/inbound-events";
 import { completeMaintenance } from "@/server/services/inventory";
 import { recordDepositReceived, recordPayment, refundDeposit, withholdDeposit } from "@/server/services/ledger";
 import { inspectUnit } from "@/server/services/returns";
-import { bootstrapOwner, createStaffAccount, deactivateStaff, listStaff, loginStaff, resetStaffPassword } from "@/server/services/staff";
+import { bootstrapOwner, canDeleteStaff, createStaffAccount, deactivateStaff, deleteStaff, listStaff, loginStaff, resetStaffPassword } from "@/server/services/staff";
 import { replyToSupport } from "@/server/services/support";
 import { bookingLine, cardButtons, renderCard, STATUS_CODES } from "./card";
 import { miniAppUrl } from "@/bots/client/render";
@@ -619,6 +619,8 @@ async function showStaff(actor: Actor, ui: Ui) {
     buttons.push([
       { text: `🔑 ${s.name}: новий пароль`.slice(0, 60), callback_data: `stf:reset:${s.id}` },
       ...(s.isActive ? [{ text: "⛔ Вимкнути", callback_data: `stf:off:${s.id}` }] : []),
+      // Owner only (D-068): removed from the team for good, history is kept.
+      ...(canDeleteStaff(actor, s) ? [{ text: "🗑", callback_data: `stf:del:${s.id}` }] : []),
     ]);
   }
   return ui.send(`<b>👥 Співробітники</b>\n\n${lines.join("\n")}`, { inline_keyboard: buttons });
@@ -869,6 +871,16 @@ async function onStaffAction(op: string, arg: string | undefined, state: AdminSt
     case "offok":
       await deactivateStaff(actor, { staffId: arg! });
       await ui.show("⛔ Доступ вимкнено.");
+      return showStaff(actor, ui);
+    case "del":
+      if (arg === self.id) return;
+      return ui.send(
+        "Видалити цього співробітника з команди назавжди? Доступ зникне одразу, логін звільниться. Історія замовлень і дій збережеться. Повернути можна лише новим обліковим записом.",
+        { inline_keyboard: [[{ text: "🗑 Так, видалити", callback_data: `stf:delok:${arg}` }], CANCEL_ROW] },
+      );
+    case "delok":
+      await deleteStaff(actor, { staffId: arg! });
+      await ui.show("🗑 Співробітника видалено з команди.");
       return showStaff(actor, ui);
   }
 }

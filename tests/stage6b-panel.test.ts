@@ -202,6 +202,65 @@ describe("owner / staff panel (stage 6B)", () => {
     expect((await login.POST(post("/api/admin/login", WORKER, { login: creds.login, password: reset.password }))).status).toBe(401);
   });
 
+  it("team: only the owner deletes a person for good (D-068); history stays, the login is freed", async () => {
+    await me.GET(req("/api/admin/me", OWNER_ID));
+    const createAndLogin = async (tgId: number, body: Record<string, unknown>) => {
+      const creds = (await (await team.POST(post("/api/admin/staff", OWNER_ID, body))).json()) as { staffId: string; login: string; password: string };
+      expect((await login.POST(post("/api/admin/login", tgId, { login: creds.login, password: creds.password }))).status).toBe(200);
+      return creds;
+    };
+    const WORKER = 810000030;
+    const MANAGER = 810000031;
+    const CO_OWNER = 810000032;
+    const maria = await createAndLogin(WORKER, { name: "Марія Коваль", role: "STAFF" });
+    // A worker the owner allowed to manage the team still cannot delete anyone: owner only.
+    await createAndLogin(MANAGER, { name: "Адміністратор", role: "STAFF", permissions: ["staff.manage"] });
+    await createAndLogin(CO_OWNER, { name: "Співвласник", role: "OWNER" });
+
+    type Row = { id: string; name: string; login: string | null; isSelf: boolean; canDelete: boolean };
+    const listOf = async (tgId: number) => ((await (await team.GET(req("/api/admin/staff", tgId))).json()) as { staff: Row[] }).staff;
+    const ownerView = await listOf(OWNER_ID);
+    const mainOwner = ownerView.find((r) => r.isSelf)!;
+    expect(ownerView.find((r) => r.id === maria.staffId)).toMatchObject({ canDelete: true });
+    expect(mainOwner.canDelete).toBe(false);
+    expect((await listOf(MANAGER)).every((r) => !r.canDelete)).toBe(true);
+    expect((await listOf(CO_OWNER)).find((r) => r.id === mainOwner.id)!.canDelete).toBe(false);
+
+    const del = (tgId: number, id: string) => teamMember.POST(post("/x", tgId, { action: "delete" }), ctx(id));
+    expect((await del(MANAGER, maria.staffId)).status).toBe(403);
+    expect(await db().auditLog.count({ where: { action: "staff.delete", success: false } })).toBe(1);
+    expect((await del(OWNER_ID, mainOwner.id)).status).toBe(409); // not themselves
+    const mainByCoOwner = await del(CO_OWNER, mainOwner.id);
+    expect(mainByCoOwner.status).toBe(409);
+    expect((await mainByCoOwner.json()).error.details).toMatchObject({ reason: "main_owner" });
+
+    const res = await del(OWNER_ID, maria.staffId);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ alreadyDeleted: false });
+    // Access ends at once: the panel refuses her Telegram, the old login no longer works.
+    expect((await me.GET(req("/api/admin/me", WORKER))).status).toBe(403);
+    expect((await login.POST(post("/api/admin/login", WORKER, { login: maria.login, password: maria.password }))).status).toBe(401);
+    expect((await listOf(OWNER_ID)).some((r) => r.id === maria.staffId)).toBe(false);
+    // The row stays for history: the name is kept, her past actions still point to it.
+    const row = await db().staffUser.findUniqueOrThrow({ where: { id: maria.staffId } });
+    expect(row).toMatchObject({ name: "Марія Коваль", isActive: false, telegramId: null, login: null, passwordHash: null, permissions: [] });
+    expect(row.deletedAt).toBeInstanceOf(Date);
+    expect(await db().auditLog.count({ where: { action: "auth.staff_login", actorId: maria.staffId } })).toBe(1);
+    const logged = await db().auditLog.findFirstOrThrow({ where: { action: "staff.delete", success: true } });
+    expect(logged.data).toMatchObject({ name: "Марія Коваль", login: maria.login, role: "STAFF" });
+
+    // Repeating is harmless; a deleted person is not revived by «new password» or «switch off».
+    expect(await (await del(OWNER_ID, maria.staffId)).json()).toEqual({ alreadyDeleted: true });
+    expect(await db().auditLog.count({ where: { action: "staff.delete", success: true } })).toBe(1);
+    expect((await teamMember.POST(post("/x", OWNER_ID, { action: "reset" }), ctx(maria.staffId))).status).toBe(404);
+    expect((await teamMember.POST(post("/x", OWNER_ID, { action: "deactivate" }), ctx(maria.staffId))).status).toBe(404);
+    // The database itself refuses to switch a deleted account back on.
+    await expect(db().staffUser.update({ where: { id: maria.staffId }, data: { isActive: true } })).rejects.toThrow();
+    // The login is free again: a new account with the same name gets it.
+    const again = (await (await team.POST(post("/api/admin/staff", OWNER_ID, { name: "Марія Коваль", role: "STAFF" }))).json()) as { login: string };
+    expect(again.login).toBe(maria.login);
+  });
+
   it("settings: owner changes reminders (24/12/8/4/2 only) and rules; staff cannot read or change business settings", async () => {
     await staffMember();
     const patch = (userId: number, body: unknown) => settingsRoute.PATCH(req("/api/admin/settings", userId, { method: "PATCH", body: JSON.stringify(body) }));

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { generatePassword, hashPassword, verifyPassword } from "@/server/auth/password";
 import { withTransaction } from "@/server/db/tx";
 import { getPrisma } from "@/server/db/client";
-import type { Actor } from "@/server/auth/actor";
+import { actorId, type Actor } from "@/server/auth/actor";
 import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
 import { audit } from "./audit";
@@ -63,7 +63,8 @@ export async function deactivateStaff(actor: Actor, raw: { staffId: string }) {
   const { staffId } = parseInput(z.object({ staffId: z.uuid() }), raw);
   await authorize(actor, Permission.STAFF_MANAGE, "staff.deactivate");
   const db = getPrisma();
-  const staff = await db.staffUser.findUniqueOrThrow({ where: { id: staffId } });
+  const staff = await db.staffUser.findUnique({ where: { id: staffId } });
+  if (!staff || staff.deletedAt) throw new DomainError("NOT_FOUND", "Staff member not found");
   if (staff.role === "OWNER" && actor.type === "STAFF" && actor.staffId === staffId) {
     throw new DomainError("CONFLICT", "The owner cannot deactivate themselves");
   }
@@ -113,7 +114,9 @@ export async function resetStaffPassword(actor: Actor, raw: { staffId: string })
   await authorize(actor, Permission.STAFF_MANAGE, "staff.reset_password");
   const password = generatePassword();
   const db = getPrisma();
-  const current = await db.staffUser.findUniqueOrThrow({ where: { id: staffId } });
+  const current = await db.staffUser.findUnique({ where: { id: staffId } });
+  // A deleted person is not brought back by a new password: the owner creates a new account.
+  if (!current || current.deletedAt) throw new DomainError("NOT_FOUND", "Staff member not found");
   const login = current.login ?? `${loginBase(current.name)}${current.id.slice(-4)}`;
   await db.staffUser.update({
     where: { id: staffId },
@@ -168,7 +171,56 @@ export async function loginStaff(telegramId: bigint, rawLogin: string, password:
   return { type: "STAFF", staffId: updated.id, role: updated.role, permissions: updated.permissions };
 }
 
+/** Deleted people are not part of the team any more; their rows stay only for history (D-068). */
 export async function listStaff(actor: Actor) {
   await authorize(actor, Permission.STAFF_MANAGE, "staff.list");
-  return getPrisma().staffUser.findMany({ orderBy: [{ role: "asc" }, { createdAt: "asc" }] });
+  return getPrisma().staffUser.findMany({ where: { deletedAt: null }, orderBy: [{ role: "asc" }, { createdAt: "asc" }] });
+}
+
+/** The owner from OWNER_TELEGRAM_ID: recreated on every start, so it cannot be deleted. */
+function isMainOwner(staff: { role: string; telegramId: bigint | null }): boolean {
+  const main = process.env.OWNER_TELEGRAM_ID;
+  return staff.role === "OWNER" && !!main && staff.telegramId !== null && staff.telegramId.toString() === main;
+}
+
+/**
+ * Who may delete whom (D-068): only a person with the OWNER role (a «staff.manage» grant is not
+ * enough), never themselves and never the main owner from the server settings.
+ */
+export function canDeleteStaff(actor: Actor, staff: { id: string; role: string; telegramId: bigint | null; deletedAt: Date | null }): boolean {
+  return actor.type === "STAFF" && actor.role === "OWNER" && actor.staffId !== staff.id && !staff.deletedAt && !isMainOwner(staff);
+}
+
+/**
+ * Owner removes a person from the team for good (D-068), not only switches access off.
+ * The row is kept (audit log, broadcasts, notifications and order history point to it), but
+ * access ends at once: Telegram unbound, login and password erased (the login is free again),
+ * extra permissions cleared. The team list no longer shows the person. Repeating is harmless.
+ */
+export async function deleteStaff(actor: Actor, raw: { staffId: string }, now = new Date()) {
+  const { staffId } = parseInput(z.object({ staffId: z.uuid() }), raw);
+  await authorize(actor, Permission.STAFF_MANAGE, "staff.delete");
+  if (actor.type !== "STAFF" || actor.role !== "OWNER") {
+    await getPrisma().auditLog.create({
+      data: { actorType: actor.type, actorId: actorId(actor), action: "staff.delete", success: false, data: { reason: "owner_only" } },
+    });
+    throw new DomainError("FORBIDDEN", "Only the owner can delete staff members");
+  }
+  if (actor.staffId === staffId) throw new DomainError("CONFLICT", "The owner cannot delete themselves", { reason: "self" });
+  return withTransaction(async (tx) => {
+    const [staff] = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "StaffUser" WHERE "id" = ${staffId}::uuid FOR UPDATE`;
+    if (!staff) throw new DomainError("NOT_FOUND", "Staff member not found");
+    const current = await tx.staffUser.findUniqueOrThrow({ where: { id: staffId } });
+    if (current.deletedAt) return { alreadyDeleted: true };
+    if (isMainOwner(current)) throw new DomainError("CONFLICT", "The main owner cannot be deleted", { reason: "main_owner" });
+    await tx.staffUser.update({
+      where: { id: staffId },
+      data: {
+        deletedAt: now, isActive: false, telegramId: null, login: null, passwordHash: null, passwordSetAt: null,
+        failedLoginAttempts: 0, lockedUntil: null, permissions: [],
+      },
+    });
+    await audit(tx, actor, "staff.delete", { type: "StaffUser", id: staffId }, { name: current.name, login: current.login, role: current.role });
+    return { alreadyDeleted: false };
+  });
 }

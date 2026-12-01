@@ -1,6 +1,6 @@
 import { authenticateStaffRequest } from "@/server/auth/staff-session";
 import { json, readJson, route } from "@/server/http";
-import { createStaffAccount, listStaff, type createStaffInput } from "@/server/services/staff";
+import { canDeleteStaff, createStaffAccount, listStaff, type createStaffInput } from "@/server/services/staff";
 import type { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +13,7 @@ export const GET = route(async (request: Request) => {
     staff: staff.map((s) => ({
       id: s.id, name: s.name, role: s.role, permissions: s.permissions, login: s.login, isActive: s.isActive,
       linked: s.telegramId !== null, lastLoginAt: s.lastLoginAt, isSelf: actor.type === "STAFF" && actor.staffId === s.id,
+      canDelete: canDeleteStaff(actor, s),
     })),
   });
 });

@@ -62,6 +62,17 @@ export const settingsSchema = z.object({
       outboundTransitDays: z.int().min(0).max(30).nullable().default(null),
       /** Days in transit back, added after the rental end. */
       returnTransitDays: z.int().min(0).max(30).nullable().default(null),
+      /**
+       * Waybill data (D-069), filled by the owner: who sends, the contact phone, and the city and
+       * branch parcels leave from (rentals also come back there). Null = not filled yet: the TTN
+       * preview says so instead of guessing.
+       */
+      senderName: z.string().trim().min(2).max(120).nullable().default(null),
+      senderPhone: z.string().regex(/^\+380\d{9}$/).nullable().default(null),
+      senderCity: z.string().trim().min(2).max(80).nullable().default(null),
+      senderWarehouse: z.string().trim().min(1).max(160).nullable().default(null),
+      /** Who pays Nova Poshta for delivery: the recipient at the branch, or the sender. */
+      payer: z.enum(["RECIPIENT", "SENDER"]).nullable().default(null),
     })
     .prefault({}),
   /**

@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 import { api, ApiError } from "@/client/api";
-import { dobyUk, formatDateTime, formatMoney } from "@/client/format";
+import { dobyUk, formatDate, formatDateTime, formatMoney } from "@/client/format";
 import { useFetch } from "@/client/use-fetch";
 import { confirmDialog, haptic } from "@/client/telegram";
 import { hoursList, notificationLabel } from "@/i18n/notification-labels";
-import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, Notice, Row, Section, Skeleton, TextArea, TextInput, cx } from "@/ui/kit";
+import { normalizeUaPhone } from "@/lib/phone";
+import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, InfoTip, Notice, Row, Section, Skeleton, TextArea, TextInput, cx } from "@/ui/kit";
 
 /** Panel building blocks: login, roles, order actions, team, business settings (D-057). */
 
@@ -113,7 +114,27 @@ export type PanelBooking = {
   };
   reminders: { hours: number[]; deadline: string; active: boolean };
   notifications: Array<{ templateKey: string; status: string; createdAt: string; sentAt: string | null }>;
+  /** Nova Poshta waybill data (D-069); null for pickup and for finished orders. */
+  waybillDraft: WaybillDraft | null;
   result?: { note?: string };
+};
+
+type WaybillParty = { name: string | null; phone: string | null; city: string | null; warehouse: string | null };
+export type WaybillDraft = {
+  kind: "RENTAL" | "SALE";
+  sendDate: string | null;
+  sender: WaybillParty;
+  recipient: WaybillParty;
+  parcel: {
+    description: string; pieces: number; declaredValue: number | null; declaredFrom: "DEPOSIT" | "SALE";
+    contents: Array<{ name: string; size: string; quantity: number; units: string[] }>;
+  };
+  payer: "RECIPIENT" | "SENDER" | null;
+  unpaid: { charge: number; deposit: number };
+  returnTrip: { sendBy: string; from: WaybillParty; to: WaybillParty } | null;
+  waybills: { outbound: string | null; return: string | null };
+  missing: string[];
+  api: "NO_KEY" | "KEY_SET_NOT_CONNECTED";
 };
 
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Date.now()));
@@ -165,10 +186,17 @@ export function OrderActions({ data, onChange }: { data: PanelBooking; onChange:
         </Section>
       )}
       {a.inspect.map((u) => <InspectForm key={u.unitId} unit={u} busy={busy} onSubmit={(body) => act({ type: "inspect", unitId: u.unitId, ...body }, `Огляд ${u.inventoryNumber} збережено.`)} />)}
+      {data.waybillDraft && (
+        <WaybillSection
+          draft={data.waybillDraft}
+          number={b.number}
+          form={a.waybill ? <WaybillForm busy={busy} rental={!sale} onSubmit={(direction, number) => act({ type: "waybill", direction, number }, "ТТН збережено.")} /> : null}
+        />
+      )}
       {a.money && <MoneyForm data={data} busy={busy} onSubmit={act} />}
       {a.prices && sale && <SalePriceForm key={b.saleAmount} data={data} busy={busy} onSubmit={act} />}
       {a.prices && !sale && <PricesForm key={`${b.rentAmount}:${b.depositAmount}:${b.prepaymentAmount}`} data={data} busy={busy} onSubmit={act} />}
-      {a.waybill && <WaybillForm busy={busy} onSubmit={(direction, number) => act({ type: "waybill", direction, number }, "ТТН збережено.")} />}
+      {a.waybill && !data.waybillDraft && <WaybillForm busy={busy} rental={!sale} onSubmit={(direction, number) => act({ type: "waybill", direction, number }, "ТТН збережено.")} />}
       {a.pickupAddress && <TextAction title="Адреса видачі" placeholder="Нова адреса самовивозу" button="Змінити адресу (клієнт отримає сповіщення)" busy={busy} onSubmit={(address) => act({ type: "pickupAddress", address }, "Адресу оновлено.")} />}
       <RemindersBlock data={data} />
       {a.canCancel && (
@@ -350,19 +378,159 @@ function MoneyForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolean
   );
 }
 
-function WaybillForm({ busy, onSubmit }: { busy: boolean; onSubmit: (direction: string, number: string) => Promise<boolean> }) {
+function WaybillForm({ busy, rental, onSubmit }: { busy: boolean; rental: boolean; onSubmit: (direction: string, number: string) => Promise<boolean> }) {
   const [direction, setDirection] = useState("OUTBOUND");
   const [number, setNumber] = useState("");
   return (
-    <Section title="ТТН Нової Пошти">
-      <Card className="space-y-3">
+    <Card className="space-y-3">
+      <p className="font-semibold">Вписати номер ТТН</p>
+      {rental && (
         <div className="flex gap-2">
           <Chip active={direction === "OUTBOUND"} onClick={() => setDirection("OUTBOUND")}>До клієнта</Chip>
           <Chip active={direction === "RETURN"} onClick={() => setDirection("RETURN")}>Повернення</Chip>
         </div>
-        <TextInput inputMode="numeric" placeholder="20450000000000" value={number} onChange={(e) => setNumber(e.target.value)} />
-        <Button variant="secondary" block disabled={busy || number.replace(/\D/g, "").length < 10} onClick={async () => (await onSubmit(direction, number)) && setNumber("")}>Зберегти ТТН</Button>
+      )}
+      <TextInput inputMode="numeric" placeholder="20450000000000" value={number} onChange={(e) => setNumber(e.target.value)} />
+      <Button variant="secondary" block disabled={busy || number.replace(/\D/g, "").length < 10} onClick={async () => (await onSubmit(direction, number)) && setNumber("")}>Зберегти ТТН</Button>
+      <p className="text-xs text-hint">Клієнт отримає номер для відстеження в боті.</p>
+    </Card>
+  );
+}
+
+const PAYER: Record<string, string> = { RECIPIENT: "Отримувач", SENDER: "Відправник (ви)" };
+/** "+380671234567" → "+380 67 123 45 67" (copy keeps the plain number). */
+const phoneText = (p: string) => (/^\+380\d{9}$/.test(p) ? `${p.slice(0, 4)} ${p.slice(4, 6)} ${p.slice(6, 9)} ${p.slice(9, 11)} ${p.slice(11)}` : p);
+const SETTINGS_HINT = "заповніть у «Налаштуваннях» → «Нова Пошта»";
+
+/**
+ * Where waybills are made (owner 01.12.2026, D-069): every field of the Nova Poshta form, from the
+ * order and the settings. A tap copies a value — to paste into the NP app or business account now;
+ * after the API key is connected the same data goes to Nova Poshta by one button. Nothing is
+ * made up: an empty field says where to fill it in.
+ */
+function WaybillSection({ draft: d, number, form }: { draft: WaybillDraft; number: string; form: React.ReactNode }) {
+  const [copied, setCopied] = useState<string | null>(null);
+  const rental = d.kind === "RENTAL";
+  const copy = (key: string, text: string) => {
+    void navigator.clipboard?.writeText(text).then(
+      () => {
+        haptic("light");
+        setCopied(key);
+        setTimeout(() => setCopied((c) => (c === key ? null : c)), 1500);
+      },
+      () => setCopied(null),
+    );
+  };
+  const value = (key: string, v: string | null, opts: { copyAs?: string; empty?: string } = {}) =>
+    v ? (
+      <button type="button" onClick={() => copy(key, opts.copyAs ?? v)} className="text-right font-medium text-fg active:opacity-60">
+        {v.includes(" ") ? v.slice(0, v.lastIndexOf(" ") + 1) : ""}
+        {/* The copy mark stays with the last word. */}
+        <span className="whitespace-nowrap">
+          {v.includes(" ") ? v.slice(v.lastIndexOf(" ") + 1) : v}
+          <span className={cx("ml-1 text-xs", copied === key ? "text-ok" : "text-hint")}>{copied === key ? "✓" : "⧉"}</span>
+        </span>
+      </button>
+    ) : (
+      <span className="text-right text-sm text-warn">{opts.empty ?? SETTINGS_HINT}</span>
+    );
+  const party = (prefix: string, p: WaybillParty, empty?: string) => (
+    <>
+      <Row label="ПІБ" value={value(`${prefix}.name`, p.name, { empty })} />
+      <Row label="Телефон" value={value(`${prefix}.phone`, p.phone ? phoneText(p.phone) : null, { copyAs: p.phone ?? undefined, empty })} />
+      <Row label="Місто" value={value(`${prefix}.city`, p.city, { empty })} />
+      <Row label="Відділення / поштомат" value={value(`${prefix}.warehouse`, p.warehouse, { empty })} />
+    </>
+  );
+  const contents = d.parcel.contents.map((c) => `${c.name} · ${c.size}${c.quantity > 1 ? ` × ${c.quantity}` : ""}${c.units.length ? ` (${c.units.join(", ")})` : ""}`);
+  const allText = [
+    `ТТН для замовлення ${number}`,
+    d.sendDate && `Дата відправки: ${formatDate(d.sendDate)}`,
+    `Відправник: ${[d.sender.name, d.sender.phone, d.sender.city, d.sender.warehouse].filter(Boolean).join(", ") || "—"}`,
+    `Отримувач: ${d.recipient.name ?? "—"}`,
+    `Телефон отримувача: ${d.recipient.phone ?? "—"}`,
+    `Місто: ${d.recipient.city ?? "—"}`,
+    `Відділення: ${d.recipient.warehouse ?? "—"}`,
+    `Опис: ${d.parcel.description}, ${d.parcel.pieces} шт.`,
+    `Склад: ${contents.join("; ")}`,
+    d.parcel.declaredValue !== null && `Оголошена вартість: ${d.parcel.declaredValue / 100} грн`,
+    d.payer && `Платник доставки: ${PAYER[d.payer]?.toLowerCase()}`,
+    d.returnTrip && `Повернення: клієнт відправляє не пізніше ${formatDate(d.returnTrip.sendBy)} на ${[d.sender.city, d.sender.warehouse].filter(Boolean).join(", ") || "—"}`,
+  ].filter(Boolean).join("\n");
+  const unpaid = d.unpaid.charge + d.unpaid.deposit;
+
+  return (
+    <Section
+      title="ТТН Нової Пошти"
+      action={
+        <InfoTip title="Як створити ТТН">
+          <p><b>Зараз:</b> відкрийте застосунок або бізнес-кабінет Нової Пошти → «Створити відправлення». Натискайте на значення тут — вони копіюються, і вставляйте у відповідні поля.</p>
+          <p>Після створення впишіть номер ТТН нижче — клієнт отримає його в боті, а замовлення можна позначити «Відправлено».</p>
+          <p><b>Після підключення ключа API</b> ТТН створюватиметься тут кнопкою «Створити ТТН» з цих самих даних: ви перевіряєте — і підтверджуєте.</p>
+          <p>Вагу й кількість місць указують під час пакування.</p>
+        </InfoTip>
+      }
+    >
+      <Card className="space-y-3">
+        <div>
+          <Row label="До клієнта" value={d.waybills.outbound ? <span className="font-mono font-semibold">{d.waybills.outbound}</span> : <span className="text-hint">ще немає</span>} />
+          {rental && <Row label="Повернення" value={d.waybills.return ? <span className="font-mono font-semibold">{d.waybills.return}</span> : <span className="text-hint">ще немає</span>} />}
+        </div>
+        {unpaid > 0 && (
+          <Notice tone="warn">
+            Перед відправкою перевірте оплату. Ще не сплачено:{" "}
+            {[d.unpaid.charge > 0 && `${rental ? "оренда" : "покупка"} ${formatMoney(d.unpaid.charge)}`, d.unpaid.deposit > 0 && `застава ${formatMoney(d.unpaid.deposit)}`]
+              .filter(Boolean)
+              .join(", ")}
+            .
+          </Notice>
+        )}
+        <div className="space-y-1">
+          <p className="pt-1 text-[13px] font-semibold uppercase tracking-wide text-hint">Відправлення</p>
+          <Row label="Дата відправки" value={value("sendDate", d.sendDate ? formatDate(d.sendDate) : null, { empty: "вкажіть «Днів до клієнта» в Налаштуваннях" })} />
+          <Row label="Тип" value={<span className="font-medium">Посилка</span>} />
+          <Row label="Опис" value={value("description", d.parcel.description)} />
+          <Row label="Кількість" value={<span className="font-medium">{d.parcel.pieces} шт.</span>} />
+          <Row
+            label={d.parcel.declaredFrom === "SALE" ? "Оголошена вартість (ціна покупки)" : "Оголошена вартість (застава)"}
+            value={value("declaredValue", d.parcel.declaredValue !== null ? formatMoney(d.parcel.declaredValue) : null, {
+              copyAs: d.parcel.declaredValue !== null ? String(d.parcel.declaredValue / 100) : undefined, empty: "вкажіть вручну",
+            })}
+          />
+          <Row label="Платник доставки" value={d.payer ? <span className="font-medium">{PAYER[d.payer]}</span> : <span className="text-right text-sm text-warn">{SETTINGS_HINT}</span>} />
+          <Row label="Вага, місця" value={<span className="text-sm text-hint">при пакуванні</span>} />
+        </div>
+        <div className="space-y-1 border-t border-line pt-2">
+          <p className="pt-1 text-[13px] font-semibold uppercase tracking-wide text-hint">Отримувач</p>
+          {party("recipient", d.recipient, "немає в замовленні — уточніть у клієнта")}
+        </div>
+        <div className="space-y-1 border-t border-line pt-2">
+          <p className="pt-1 text-[13px] font-semibold uppercase tracking-wide text-hint">Відправник</p>
+          {party("sender", d.sender)}
+        </div>
+        <div className="space-y-1 border-t border-line pt-2">
+          <p className="pt-1 text-[13px] font-semibold uppercase tracking-wide text-hint">Що покласти в посилку</p>
+          <ul className="space-y-0.5 text-[15px]">
+            {contents.map((c) => <li key={c}>• {c}</li>)}
+          </ul>
+        </div>
+        {d.returnTrip && (
+          <div className="space-y-1 border-t border-line pt-2">
+            <p className="pt-1 text-[13px] font-semibold uppercase tracking-wide text-hint">Повернення від клієнта</p>
+            <Row label="Відправляє не пізніше" value={<span className="font-medium">{formatDate(d.returnTrip.sendBy)}</span>} />
+            <Row label="Звідки" value={<span className="text-right">{[d.returnTrip.from.city, d.returnTrip.from.warehouse].filter(Boolean).join(", ") || "—"}</span>} />
+            <Row label="Куди" value={[d.returnTrip.to.city, d.returnTrip.to.warehouse].some(Boolean) ? <span className="text-right">{[d.returnTrip.to.city, d.returnTrip.to.warehouse].filter(Boolean).join(", ")}</span> : <span className="text-right text-sm text-warn">{SETTINGS_HINT}</span>} />
+          </div>
+        )}
+        <Button variant="secondary" block onClick={() => copy("all", allText)}>{copied === "all" ? "✓ Скопійовано" : "📋 Скопіювати всі дані"}</Button>
+        <Button block disabled>Створити ТТН</Button>
+        <p className="text-xs text-hint">
+          {d.api === "NO_KEY"
+            ? "Кнопка запрацює після підключення ключа API Нової Пошти. Поки що створіть ТТН у застосунку чи кабінеті НП і впишіть номер нижче."
+            : "Ключ API Нової Пошти отримано — підключення в роботі. Поки що створіть ТТН у застосунку чи кабінеті НП і впишіть номер нижче."}
+        </p>
       </Card>
+      {form}
     </Section>
   );
 }
@@ -482,7 +650,11 @@ function CancelBlock({ busy, onCancel, sale }: { busy: boolean; onCancel: (reaso
 
 // ───────────────────────────── Team ─────────────────────────────
 
-type StaffRow = { id: string; name: string; role: string; permissions: string[]; login: string | null; isActive: boolean; linked: boolean; lastLoginAt: string | null; isSelf: boolean };
+type StaffRow = {
+  id: string; name: string; role: string; permissions: string[]; login: string | null; isActive: boolean; linked: boolean; lastLoginAt: string | null; isSelf: boolean;
+  /** Only the owner sees «Видалити» (D-068); never for themselves or the main owner. */
+  canDelete: boolean;
+};
 
 function Credentials({ login, password, onClose }: { login: string; password: string; onClose: () => void }) {
   const copy = (v: string) => navigator.clipboard?.writeText(v).then(() => haptic("light"));
@@ -520,12 +692,21 @@ export function TeamBody() {
       setBusy(false);
     }
   };
-  const staffAction = async (s: StaffRow, action: "reset" | "deactivate") => {
-    const q = action === "reset" ? `Видати ${s.name} новий пароль? Старий перестане діяти.` : `Вимкнути доступ для ${s.name}?`;
+  const [done, setDone] = useState<string | null>(null);
+  const staffAction = async (s: StaffRow, action: "reset" | "deactivate" | "delete") => {
+    const q = {
+      reset: `Видати ${s.name} новий пароль? Старий перестане діяти.`,
+      deactivate: `Вимкнути доступ для ${s.name}? Потім його можна повернути кнопкою «Новий пароль».`,
+      delete: `Видалити ${s.name} з команди назавжди? Доступ зникне одразу, логін звільниться. Історія замовлень і дій збережеться. Повернути можна лише новим обліковим записом.`,
+    }[action];
     if (!(await confirmDialog(q))) return;
+    setError(null);
+    setDone(null);
     try {
       const res = await api.post<{ login?: string; password?: string }>(`/api/admin/staff/${s.id}`, { action });
       if (res.login && res.password) setCreds({ login: res.login, password: res.password });
+      if (action === "delete") setDone(`${s.name} видалено з команди.`);
+      haptic("success");
       query.reload();
     } catch (e) {
       setError(apiError(e));
@@ -537,6 +718,7 @@ export function TeamBody() {
     <div className="space-y-4">
       {creds && <Credentials {...creds} onClose={() => setCreds(null)} />}
       {error && <Notice tone="danger">{error}</Notice>}
+      {done && <Notice tone="ok">{done}</Notice>}
       <ul className="space-y-3">
         {query.data.staff.map((s) => (
           <li key={s.id}>
@@ -553,6 +735,9 @@ export function TeamBody() {
                 <div className="grid grid-cols-2 gap-2">
                   <Button variant="secondary" onClick={() => staffAction(s, "reset")}>Новий пароль</Button>
                   {s.isActive && <Button variant="danger" onClick={() => staffAction(s, "deactivate")}>Вимкнути</Button>}
+                  {s.canDelete && (
+                    <Button variant="danger" className="col-span-2 border border-danger/40 bg-transparent" onClick={() => staffAction(s, "delete")}>🗑 Видалити з команди</Button>
+                  )}
                 </div>
               )}
             </Card>
@@ -583,7 +768,10 @@ export function TeamBody() {
 type Settings = {
   rental: { dayMode: string | null; minRentalHours: number | null; overduePenalty: null | { mode: "FIXED_PER_DAY"; amountPerDay: number } | { mode: "DAY_PRICE_PERCENT"; percent: number } };
   buffers: { beforeHours: number | null; afterHours: number | null };
-  novaPoshta: { enabled: boolean; outboundTransitDays: number | null; returnTransitDays: number | null };
+  novaPoshta: {
+    enabled: boolean; outboundTransitDays: number | null; returnTransitDays: number | null;
+    senderName: string | null; senderPhone: string | null; senderCity: string | null; senderWarehouse: string | null; payer: "RECIPIENT" | "SENDER" | null;
+  };
   pickup: { enabled: boolean; address: string | null; instructions: string | null; weekdays: number[]; openTime: string | null; closeTime: string | null; slotMinutes: number | null };
   prepayment: { enabled: boolean; holdMinutes: number | null };
   notifications: { returnReminderHours: number[] };
@@ -668,6 +856,11 @@ function SettingsForm({ initial: s, reload }: { initial: Settings; reload: () =>
     npEnabled: s.novaPoshta.enabled,
     npOut: String(s.novaPoshta.outboundTransitDays ?? ""),
     npBack: String(s.novaPoshta.returnTransitDays ?? ""),
+    npSenderName: s.novaPoshta.senderName ?? "",
+    npSenderPhone: s.novaPoshta.senderPhone ?? "",
+    npSenderCity: s.novaPoshta.senderCity ?? "",
+    npSenderWarehouse: s.novaPoshta.senderWarehouse ?? "",
+    npPayer: s.novaPoshta.payer ?? "",
     prepay: s.prepayment.enabled,
     holdMinutes: String(s.prepayment.holdMinutes ?? ""),
     reminders: s.notifications.returnReminderHours,
@@ -791,7 +984,47 @@ function SettingsForm({ initial: s, reload }: { initial: Settings; reload: () =>
             <Field label="Днів до клієнта"><TextInput inputMode="numeric" value={v.npOut} onChange={(e) => set("npOut", e.target.value)} /></Field>
             <Field label="Днів назад"><TextInput inputMode="numeric" value={v.npBack} onChange={(e) => set("npBack", e.target.value)} /></Field>
           </div>
-          <Button variant="secondary" block onClick={() => save({ novaPoshta: { enabled: v.npEnabled, outboundTransitDays: num(v.npOut), returnTransitDays: num(v.npBack) } })}>Зберегти Нову Пошту</Button>
+          <p className="flex items-center px-1 pt-1 font-semibold">
+            Відправник для ТТН
+            <InfoTip title="Відправник для ТТН">
+              <p>Ці дані підставляються в кожну ТТН замовлення з доставкою (картка замовлення → «ТТН Нової Пошти»): хто відправляє, телефон і відділення, з якого ви відправляєте посилки.</p>
+              <p>На це ж відділення клієнти повертають костюми після оренди.</p>
+              <p>Після підключення ключа API Нової Пошти відправник візьметься з вашого кабінету НП, а відділення — звідси.</p>
+            </InfoTip>
+          </p>
+          <Field label="ПІБ або назва ФОП"><TextInput value={v.npSenderName} onChange={(e) => set("npSenderName", e.target.value)} placeholder="Прізвище Імʼя По батькові" /></Field>
+          <Field label="Телефон відправника" error={v.npSenderPhone.trim() && !normalizeUaPhone(v.npSenderPhone) ? "Номер у форматі +380…" : undefined}>
+            <TextInput type="tel" inputMode="tel" value={v.npSenderPhone} onChange={(e) => set("npSenderPhone", e.target.value)} placeholder="+380 67 123 45 67" />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Місто"><TextInput value={v.npSenderCity} onChange={(e) => set("npSenderCity", e.target.value)} /></Field>
+            <Field label="Відділення"><TextInput value={v.npSenderWarehouse} onChange={(e) => set("npSenderWarehouse", e.target.value)} placeholder="№ або адреса" /></Field>
+          </div>
+          <p className="px-1 text-sm font-medium text-hint">Хто платить за доставку</p>
+          <div className="flex flex-wrap gap-2">
+            {[["RECIPIENT", "Отримувач"], ["SENDER", "Відправник (ви)"]].map(([k, l]) => (
+              <Chip key={k} active={v.npPayer === k} onClick={() => set("npPayer", v.npPayer === k ? "" : k!)}>{l}</Chip>
+            ))}
+          </div>
+          <Button
+            variant="secondary"
+            block
+            disabled={Boolean(v.npSenderPhone.trim()) && !normalizeUaPhone(v.npSenderPhone)}
+            onClick={() =>
+              save({
+                novaPoshta: {
+                  enabled: v.npEnabled, outboundTransitDays: num(v.npOut), returnTransitDays: num(v.npBack),
+                  senderName: v.npSenderName.trim() || null,
+                  senderPhone: v.npSenderPhone.trim() ? normalizeUaPhone(v.npSenderPhone) : null,
+                  senderCity: v.npSenderCity.trim() || null,
+                  senderWarehouse: v.npSenderWarehouse.trim() || null,
+                  payer: v.npPayer || null,
+                },
+              })
+            }
+          >
+            Зберегти Нову Пошту
+          </Button>
         </Card>
       </Section>
       <Section title="Група в Telegram">

@@ -358,6 +358,9 @@ model StaffUser {
   /// Extra permissions granted by the owner on top of the role (e.g. "finance").
   permissions         String[]       @default([])
   isActive            Boolean        @default(true)
+  /// Removed from the team by the owner (D-068). The row stays for history (audit log, broadcasts,
+  /// notifications point to it); access, login and password are gone (CHECK "StaffUser_deleted_inactive").
+  deletedAt           DateTime?      @db.Timestamptz(3)
   createdAt           DateTime       @default(now()) @db.Timestamptz(3)
   updatedAt           DateTime       @updatedAt @db.Timestamptz(3)
   notifications       Notification[]

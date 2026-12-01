@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { forwardRef, useEffect } from "react";
+import { forwardRef, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useApp, useTelegramBack } from "@/client/app-context";
 import { useCart } from "@/client/cart";
 import { haptic } from "@/client/telegram";
@@ -44,10 +45,10 @@ export function Card({ className, children }: { className?: string; children: Re
   return <div className={cx("rounded-3xl bg-section p-4", className)}>{children}</div>;
 }
 
-export function Section({ title, children, className }: { title?: string; children: React.ReactNode; className?: string }) {
+export function Section({ id, title, action, children, className }: { id?: string; title?: string; action?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
-    <section className={cx("space-y-2", className)}>
-      {title && <h2 className="px-1 text-[13px] font-semibold uppercase tracking-wide text-hint">{title}</h2>}
+    <section id={id} className={cx("scroll-mt-4 space-y-2", className)}>
+      {title && <h2 className="flex items-center px-1 text-[13px] font-semibold uppercase tracking-wide text-hint">{title}{action}</h2>}
       {children}
     </section>
   );
@@ -137,13 +138,88 @@ export function Notice({ tone = "neutral", children }: { tone?: "neutral" | "war
   );
 }
 
-export function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
+/** Explanation behind the «i» of a field: the title defaults to the field label. */
+export type FieldInfo = { title?: string; text: React.ReactNode };
+
+export function Field({ label, error, info, children }: { label: string; error?: string; info?: FieldInfo; children: React.ReactNode }) {
   return (
     <label className="block space-y-1.5">
-      <span className="px-1 text-sm font-medium text-hint">{label}</span>
+      <span className="block px-1 text-sm font-medium text-hint">
+        {info ? <LabelWithTip label={label} info={info} /> : label}
+      </span>
       {children}
       {error && <span className="block px-1 text-xs text-danger">{error}</span>}
     </label>
+  );
+}
+
+/** The last word and the «i» never part: a long label wraps as a whole word, not as a lone icon. */
+function LabelWithTip({ label, info }: { label: string; info: FieldInfo }) {
+  const cut = label.lastIndexOf(" ");
+  const tip = <InfoTip title={info.title ?? label.replace(/,\s*грн$/, "")}>{info.text}</InfoTip>;
+  return (
+    <>
+      {cut > 0 ? label.slice(0, cut + 1) : ""}
+      <span className="whitespace-nowrap">{cut > 0 ? label.slice(cut + 1) : label}{tip}</span>
+    </>
+  );
+}
+
+/**
+ * The «i» next to a label (owner 01.12.2026): a tap opens a small window that explains the field,
+ * so anyone who works in the panel fills it in the same way. Closes with «Зрозуміло», a tap
+ * outside or Escape. Rendered into <body>, so it is never clipped by a card.
+ */
+export function InfoTip({ title, children, className }: { title: string; children: React.ReactNode; className?: string }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={`Підказка: ${title}`}
+        aria-haspopup="dialog"
+        onClick={(e) => {
+          // Inside a <label>: do not focus the input, only open the hint.
+          e.preventDefault();
+          e.stopPropagation();
+          haptic("light");
+          setOpen(true);
+        }}
+        // Small in the layout (fits next to a label in a half-width column), but a ~36px tap target.
+        className={cx(
+          "relative ml-1.5 inline-flex h-[18px] w-[18px] items-center justify-center rounded-full border-[1.5px] border-current align-[-3px] text-accent",
+          "after:absolute after:-inset-2.5 after:content-['']",
+          className,
+        )}
+      >
+        <span className="font-serif text-[12px] font-bold italic leading-none">i</span>
+      </button>
+      {open &&
+        createPortal(
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-5" role="dialog" aria-modal="true" aria-label={title}>
+            <button type="button" className="absolute inset-0 bg-black/50" aria-label="Закрити" onClick={() => setOpen(false)} />
+            <div className="pop-in relative z-10 flex max-h-[80dvh] w-full max-w-sm flex-col rounded-3xl bg-surface text-fg shadow-2xl ring-1 ring-line">
+              <div className="flex items-start gap-3 px-5 pb-1 pt-5">
+                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent-soft font-serif text-[15px] font-bold italic text-accent">i</span>
+                <p className="font-display text-[17px] font-bold leading-snug">{title}</p>
+              </div>
+              <div className="info-tip min-h-0 flex-1 space-y-2 overflow-y-auto px-5 pb-2 pt-2 text-[14px] leading-relaxed">{children}</div>
+              <div className="relative px-5 pb-5 pt-3">
+                {/* Soft edge: there may be more text above, scroll to read it. */}
+                <div className="pointer-events-none absolute inset-x-0 -top-6 h-6 bg-gradient-to-t from-surface to-transparent" />
+                <Button block onClick={() => setOpen(false)}>Зрозуміло</Button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }
 

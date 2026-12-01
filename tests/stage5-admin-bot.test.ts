@@ -243,6 +243,20 @@ describe("admin bot (stage 5)", () => {
     expect(anna).toMatchObject({ telegramId: BigInt(STAFF_TG), permissions: ["finance"] });
     await run(text("⚙️ Налаштування", STAFF_TG));
     expect(tg.lastText()).toContain("Недостатньо прав");
+
+    // The owner removes Anna from the team for good (D-068): confirm first, then access ends.
+    tg.reset();
+    await run(text("👥 Співробітники"));
+    expect(tg.buttons()).toContain(`stf:del:${anna.id}`);
+    await run(press(`stf:del:${anna.id}`));
+    expect(tg.lastText()).toContain("назавжди");
+    expect((await db().staffUser.findUniqueOrThrow({ where: { id: anna.id } })).deletedAt).toBeNull();
+    await run(press(`stf:delok:${anna.id}`));
+    expect(tg.texts().some((t) => t.includes("видалено з команди"))).toBe(true);
+    expect(await db().staffUser.findUniqueOrThrow({ where: { id: anna.id } })).toMatchObject({ isActive: false, telegramId: null, login: null });
+    expect(tg.lastText()).not.toContain("Анна Шевченко");
+    await run(text("⚙️ Налаштування", STAFF_TG));
+    expect(tg.lastText()).not.toContain("Недостатньо прав");
     void owner;
   });
 

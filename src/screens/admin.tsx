@@ -14,9 +14,10 @@ import { confirmDialog, haptic } from "@/client/telegram";
 import type { MessageKey } from "@/i18n/dictionaries";
 import { IconBag, IconContacts, IconList, IconSettings, IconUsers } from "@/ui/icons";
 import { BrandBar } from "@/ui/brand";
-import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, Notice, Row, Section, Skeleton, TextArea, TextInput, cx, useBrandName } from "@/ui/kit";
+import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, InfoTip, Notice, Row, Section, Skeleton, TextArea, TextInput, cx, useBrandName } from "@/ui/kit";
 import { Photo } from "@/ui/photo";
 import { BookingStatusBadge, DepositBadge, PaymentBadge } from "@/ui/status";
+import { HELP } from "./admin-help";
 import { AccessDenied, BusinessSettings, LoginForm, type Me, OrderActions, type PanelBooking, ProfileCard, roleLabel, TeamBody } from "./admin-panel";
 
 /**
@@ -39,6 +40,12 @@ function errorMessage(e: ApiError | null | undefined, t: (k: MessageKey) => stri
   if (e.code === "CONFLICT") return "Такий SKU або розмір уже існує.";
   if (e.code === "VALIDATION") return "Перевірте поля форми.";
   return t(`error.${e.code}` as MessageKey) ?? e.message;
+}
+
+/** «Марія · Працівник»; the owner account is named «Власник» by default — no «Власник · Власник». */
+function whoAmI(staff: { name: string; role: string; permissions: string[] }): string {
+  const role = roleLabel(staff.role, staff.permissions);
+  return staff.name.trim().toLowerCase() === role.toLowerCase() ? role : `${staff.name} · ${role}`;
 }
 
 export function AdminShell({ title, back, children }: { title: string; back?: boolean; children: React.ReactNode }) {
@@ -77,7 +84,7 @@ export function AdminShell({ title, back, children }: { title: string; back?: bo
         <BrandBar
           name={brand}
           label="Панель"
-          right={showNav && me.data ? <span className="max-w-[45%] truncate text-right text-xs text-hint">{me.data.staff.name} · {roleLabel(me.data.staff.role, me.data.staff.permissions)}</span> : undefined}
+          right={showNav && me.data ? <span className="max-w-[45%] truncate text-right text-xs text-hint">{whoAmI(me.data.staff)}</span> : undefined}
         />
         <header className="mb-4">
           <h1 className="font-display text-[24px] font-bold leading-tight">{me.error?.code === "FORBIDDEN" ? "Вхід" : title}</h1>
@@ -515,21 +522,30 @@ function ProductFields({ form, categories, creating }: { form: ReturnType<typeof
   return (
     <Card className="space-y-3">
       <Field label="Назва" error={e.nameUk?.message}><TextInput {...form.register("nameUk")} placeholder="Надувний динозавр" /></Field>
-      <Field label="SKU (артикул)" error={e.sku?.message}><TextInput {...form.register("sku")} placeholder="DINO-01" disabled={!creating} /></Field>
-      <div className="grid grid-cols-2 items-end gap-3">
-        <Field label="Ціна за добу, грн" error={e.dayPrice?.message}><TextInput inputMode="decimal" {...form.register("dayPrice")} /></Field>
-        <Field label="Застава за 1 шт., грн" error={e.deposit?.message}><TextInput inputMode="decimal" {...form.register("deposit")} /></Field>
-        <Field label="Завдаток за 1 шт., грн" error={e.prepayment?.message}><TextInput inputMode="decimal" placeholder="0" {...form.register("prepayment")} /></Field>
-        <Field label="Ціна продажу за 1 шт., грн" error={e.salePrice?.message}><TextInput inputMode="decimal" placeholder="тільки оренда" {...form.register("salePrice")} /></Field>
-        <Field label="Наступні доби, грн" error={e.extraDayPrice?.message}><TextInput inputMode="decimal" placeholder="як перша" {...form.register("extraDayPrice")} /></Field>
-        <Field label="Закупівля, грн"><TextInput inputMode="decimal" {...form.register("purchaseCost")} /></Field>
-        <Field label="Мін. діб"><TextInput inputMode="numeric" {...form.register("minDays")} /></Field>
-        <Field label="Макс. діб"><TextInput inputMode="numeric" {...form.register("maxDays")} /></Field>
+      <Field label="Артикул (SKU)" info={HELP.sku} error={e.sku?.message}>
+        <TextInput
+          {...form.register("sku")}
+          placeholder="INF-DINO-01"
+          disabled={!creating}
+          autoCapitalize="characters"
+          autoCorrect="off"
+          spellCheck={false}
+          className="uppercase placeholder:normal-case"
+        />
+      </Field>
+      {/* Short labels (the «за 1 шт.» details live behind the «i») in a slightly smaller size: one line per label on a phone. */}
+      <div className="grid grid-cols-2 items-end gap-3 [&_label>span:first-child]:text-[13px]">
+        <Field label="Ціна за добу, грн" info={HELP.dayPrice} error={e.dayPrice?.message}><TextInput inputMode="decimal" {...form.register("dayPrice")} /></Field>
+        <Field label="Застава, грн" info={HELP.deposit} error={e.deposit?.message}><TextInput inputMode="decimal" {...form.register("deposit")} /></Field>
+        <Field label="Завдаток, грн" info={HELP.prepayment} error={e.prepayment?.message}><TextInput inputMode="decimal" placeholder="0" {...form.register("prepayment")} /></Field>
+        <Field label="Ціна продажу, грн" info={HELP.salePrice} error={e.salePrice?.message}><TextInput inputMode="decimal" placeholder="тільки оренда" {...form.register("salePrice")} /></Field>
+        <Field label="Наступні доби, грн" info={HELP.extraDayPrice} error={e.extraDayPrice?.message}><TextInput inputMode="decimal" placeholder="як перша" {...form.register("extraDayPrice")} /></Field>
+        <Field label="Закупівля, грн" info={HELP.purchaseCost}><TextInput inputMode="decimal" {...form.register("purchaseCost")} /></Field>
+        <Field label="Мін. діб" info={HELP.minDays}><TextInput inputMode="numeric" {...form.register("minDays")} /></Field>
+        <Field label="Макс. діб" info={HELP.maxDays}><TextInput inputMode="numeric" {...form.register("maxDays")} /></Field>
       </div>
       <p className="px-1 text-xs text-hint">
-        Застава повертається клієнту, коли костюм повернули без пошкоджень. Завдаток — передоплата при замовленні, не залежить
-        від ціни й застави; зараховується в оплату замовлення. Ціна продажу — якщо заповнена, клієнт бачить вибір «Орендувати /
-        Купити»; порожньо — костюм тільки в оренду. Суми — до копійок: «1436,50».
+        Суми — у гривнях, можна з копійками: «1436,50». Натисніть <span className="font-serif font-bold italic text-accent">i</span> біля поля — там пояснення.
       </p>
       <div className="space-y-2 pt-1">
         <p className="px-1 font-semibold">Чим більше — тим вигідніше</p>
@@ -559,7 +575,7 @@ function ProductFields({ form, categories, creating }: { form: ReturnType<typeof
         <Button type="button" variant="secondary" block onClick={addRow}>+ Додати рядок</Button>
       </div>
       {creating && (
-        <Field label="Розміри через кому" error={e.sizes?.message}><TextInput {...form.register("sizes")} placeholder="S, M, L  або  Один розмір" /></Field>
+        <Field label="Розміри через кому" info={HELP.sizes} error={e.sizes?.message}><TextInput {...form.register("sizes")} placeholder="S, M, L  або  Один розмір" /></Field>
       )}
       <Field label="Категорія">
         <select {...form.register("categoryId")} className="w-full rounded-2xl border border-line bg-bg px-4 py-3 text-[16px]">
@@ -677,19 +693,28 @@ function ProductEditor({ product: p, categories, reload }: { product: ProductFul
     return run(() => api.patch(`/api/admin/products/${p.id}`, { ...patch, categoryId: v.categoryId || null }), "Збережено");
   });
   const setStatus = (status: string) => run(() => api.patch(`/api/admin/products/${p.id}`, { status }), `Статус: ${STATUS_LABEL[status]}`);
+  const liveUnits = p.units.filter((u) => u.state !== "RETIRED" && u.state !== "SOLD").length;
+  const publish = async () => {
+    if (liveUnits === 0 && !(await confirmDialog("Екземплярів ще немає: клієнти побачать костюм, але не зможуть його забронювати. Опублікувати все одно?"))) return;
+    await setStatus("PUBLISHED");
+  };
 
   return (
     <div className="space-y-5">
-      <Card className="flex items-center justify-between gap-3">
-        <div>
-          <p className="font-semibold">{p.name.uk}</p>
-          <Badge tone={p.status === "PUBLISHED" ? "ok" : "neutral"}>{STATUS_LABEL[p.status]}</Badge>
+      <Card className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="truncate font-semibold">{p.name.uk}</p>
+            <p className="text-sm text-hint">{p.sku}</p>
+            <Badge tone={p.status === "PUBLISHED" ? "ok" : "neutral"}>{STATUS_LABEL[p.status]}</Badge>
+          </div>
+          {p.status !== "PUBLISHED" ? (
+            <Button onClick={publish}>Опублікувати</Button>
+          ) : (
+            <Button variant="secondary" onClick={() => setStatus("DRAFT")}>Зняти з показу</Button>
+          )}
         </div>
-        {p.status !== "PUBLISHED" ? (
-          <Button onClick={() => setStatus("PUBLISHED")}>Опублікувати</Button>
-        ) : (
-          <Button variant="secondary" onClick={() => setStatus("DRAFT")}>Зняти з показу</Button>
-        )}
+        <Readiness product={p} liveUnits={liveUnits} />
       </Card>
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
 
@@ -714,12 +739,58 @@ function ProductEditor({ product: p, categories, reload }: { product: ProductFul
 
 type Run = (fn: () => Promise<unknown>, ok: string) => Promise<void>;
 
+/**
+ * What is still missing before customers can book the costume: steps in the order the owner does
+ * them; a tap scrolls to the section. Units and photos are what new costumes most often lack.
+ */
+function Readiness({ product: p, liveUnits }: { product: ProductFull; liveUnits: number }) {
+  const steps: Array<{ done: boolean; text: string; href?: string; hint?: string }> = [
+    { done: true, text: "Назва, артикул, ціна й застава" },
+    { done: p.variants.some((v) => v.isActive), text: "Розміри", href: "#sizes" },
+    { done: liveUnits > 0, text: liveUnits > 0 ? `Екземпляри: ${liveUnits}` : "Екземпляри", href: "#units", hint: "без них не забронювати" },
+    { done: p.photos.length > 0, text: p.photos.length > 0 ? `Фото: ${p.photos.length}` : "Фото", href: "#photos", hint: "клієнти бачать костюм на фото" },
+    { done: p.status === "PUBLISHED", text: "Опубліковано", hint: "кнопка вгорі" },
+  ];
+  if (steps.every((s) => s.done)) return <Notice tone="ok">Усе готово: костюм у каталозі, клієнти можуть бронювати.</Notice>;
+  return (
+    <ol className="space-y-1 border-t border-line pt-3 text-[15px]">
+      {steps.map((s) => {
+        const body = (
+          <>
+            <span className={cx("flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold", s.done ? "bg-ok text-white" : "border border-line text-hint")}>
+              {s.done ? "✓" : ""}
+            </span>
+            <span className={cx(s.done && "text-hint")}>{s.text}</span>
+            {!s.done && s.hint && <span className="text-xs text-hint">— {s.hint}</span>}
+          </>
+        );
+        return (
+          <li key={s.text}>
+            {s.href && !s.done ? (
+              // Scroll without a #hash: a hash would add a history entry and break Telegram's «Назад».
+              <button
+                type="button"
+                className="flex items-center gap-2 py-0.5 text-left text-accent"
+                onClick={() => document.getElementById(s.href!.slice(1))?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              >
+                {body}
+              </button>
+            ) : (
+              <span className="flex items-center gap-2 py-0.5">{body}</span>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 function SizesSection({ product: p, run }: { product: ProductFull; run: Run }) {
   const [label, setLabel] = useState("");
   const [hMin, setHMin] = useState("");
   const [hMax, setHMax] = useState("");
   return (
-    <Section title="Розміри">
+    <Section id="sizes" title="Розміри">
       <Card className="space-y-3">
         {p.variants.map((v) => (
           <Row key={v.id} label={v.sizeLabel} value={v.heightMinCm || v.heightMaxCm ? `${v.heightMinCm ?? "…"}–${v.heightMaxCm ?? "…"} см` : ""} />
@@ -754,7 +825,7 @@ function KitSection({ product: p, run }: { product: ProductFull; run: Run }) {
   const [optional, setOptional] = useState(p.kitComponents.filter((k) => !k.isRequired).map((k) => k.name.uk).join("\n"));
   const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
   return (
-    <Section title="Комплектація">
+    <Section id="kit" title="Комплектація">
       <Card className="space-y-3">
         <Field label="Входить (по одному на рядок)"><TextArea rows={4} value={required} onChange={(e) => setRequired(e.target.value)} placeholder={"Костюм\nВентилятор\nБатарейний блок"} /></Field>
         <Field label="За бажанням"><TextArea rows={2} value={optional} onChange={(e) => setOptional(e.target.value)} /></Field>
@@ -785,7 +856,7 @@ function UnitsSection({ product: p, run }: { product: ProductFull; run: Run }) {
   const [prefix, setPrefix] = useState(p.sku.replace(/[^A-Za-z]/g, "").slice(0, 6).toUpperCase() || "UNIT");
   const [techOk, setTechOk] = useState(false);
   return (
-    <Section title={`Екземпляри (${p.units.length})`}>
+    <Section id="units" title={`Екземпляри (${p.units.length})`} action={<InfoTip title={HELP.units.title}>{HELP.units.text}</InfoTip>}>
       <Card className="space-y-3">
         {p.units.length === 0 && <p className="text-sm text-hint">Ще немає фізичних екземплярів — без них костюм не можна забронювати.</p>}
         {p.units.map((u) => (
@@ -800,7 +871,15 @@ function UnitsSection({ product: p, run }: { product: ProductFull; run: Run }) {
             {p.variants.map((v) => <option key={v.id} value={v.id}>{v.sizeLabel}</option>)}
           </select>
           <TextInput inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value)} placeholder="К-сть" />
-          <TextInput value={prefix} onChange={(e) => setPrefix(e.target.value.toUpperCase())} placeholder="Префікс" />
+          <TextInput
+            value={prefix}
+            onChange={(e) => setPrefix(e.target.value.toUpperCase())}
+            placeholder="Префікс"
+            aria-label="Префікс номера"
+            autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
+          />
         </div>
         {p.isInflatable && (
           <label className="flex items-center gap-3 px-1 text-sm">
@@ -867,7 +946,7 @@ function PhotosSection({ product: p, run, reload }: { product: ProductFull; run:
   };
   const link = "text-xs font-semibold text-accent";
   return (
-    <Section title={`Фото (${p.photos.length})`}>
+    <Section id="photos" title={`Фото (${p.photos.length})`}>
       <Card className="space-y-3">
         {toReview > 0 && (
           <Notice tone="ok">
