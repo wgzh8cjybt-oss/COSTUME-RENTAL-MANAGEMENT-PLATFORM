@@ -100,7 +100,7 @@ export function AdminShell({ title, back, children }: { title: string; back?: bo
                 const active =
                   href === "/admin" ? pathname === "/admin" || pathname.startsWith("/admin/orders")
                     : href === "/admin/customers" ? pathname.startsWith(href) || pathname.startsWith("/admin/broadcasts")
-                      : href === "/admin/catalog" ? pathname.startsWith(href) || pathname.startsWith("/admin/categories")
+                      : href === "/admin/catalog" ? pathname.startsWith(href) || pathname.startsWith("/admin/categories") || pathname.startsWith("/admin/collections")
                       : pathname.startsWith(href);
                 return (
                   <li key={href}>
@@ -405,7 +405,10 @@ function CatalogBody() {
     <div className="space-y-4">
       <StarterCatalog onAdded={query.reload} />
       <Link href="/admin/catalog/new" className="block"><Button block>➕ Новий костюм</Button></Link>
-      <Link href="/admin/categories" className="block"><Button block variant="secondary">🏷 Категорії</Button></Link>
+      <div className="grid grid-cols-2 gap-2">
+        <Link href="/admin/categories" className="block"><Button block variant="secondary">🏷 Категорії</Button></Link>
+        <Link href="/admin/collections" className="block"><Button block variant="secondary">✨ Підбірки</Button></Link>
+      </div>
       {query.error && <ErrorState onRetry={query.reload} />}
       {query.loading && <Skeleton className="h-40" />}
       {query.data?.products.length === 0 && (
@@ -438,7 +441,7 @@ function CatalogBody() {
   );
 }
 
-type StarterItem = { n: number; sku: string; name: string; inflatable: boolean; exists: boolean; similar: string | null; thumb: string | null };
+type StarterItem = { n: number; sku: string; name: string; inflatable: boolean; photos: number; exists: boolean; similar: string | null; thumb: string | null };
 
 /**
  * The owner's own costumes from the photos sent in the chat (D-071): one tap adds them as drafts with
@@ -527,7 +530,7 @@ function StarterCatalog({ onAdded }: { onAdded: () => void }) {
                 <img src={i.thumb ?? undefined} alt="" className="h-16 w-13 shrink-0 rounded-xl bg-white object-cover" />
                 <span className="min-w-0">
                   <span className="block font-medium leading-snug">{i.name}</span>
-                  <span className="block text-xs text-hint">{i.sku}{i.inflatable ? " · надувний" : ""}</span>
+                  <span className="block text-xs text-hint">{i.sku}{i.inflatable ? " · надувний" : ""}{i.photos > 1 ? ` · ${i.photos} фото` : ""}</span>
                   {i.exists && <span className="block text-xs text-ok">уже в каталозі</span>}
                   {!i.exists && i.similar && <span className="block text-xs text-warn">схоже, вже є: {i.similar}</span>}
                 </span>

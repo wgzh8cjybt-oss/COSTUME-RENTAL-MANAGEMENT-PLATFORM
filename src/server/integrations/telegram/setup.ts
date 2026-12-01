@@ -23,6 +23,8 @@ export async function setupBots(
       await client.setMyCommands(
         [
           { command: "start", description: BOT_TEXTS.commandStart[lang] },
+          { command: "catalog", description: BOT_TEXTS.commandCatalog[lang] },
+          { command: "new", description: BOT_TEXTS.commandNew[lang] },
           { command: "rentals", description: BOT_TEXTS.commandRentals[lang] },
           { command: "profile", description: BOT_TEXTS.commandProfile[lang] },
           { command: "help", description: BOT_TEXTS.commandHelp[lang] },

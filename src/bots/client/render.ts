@@ -14,16 +14,29 @@ export function miniAppUrl(path = "/"): string | null {
   return `${base.replace(/\/$/, "")}${path}`;
 }
 
+/**
+ * A catalog photo as a JPEG Telegram can always show (D-073): processed photos are WebP with a transparent
+ * background, so the media route flattens them onto the light catalog background. Needs a public https app.
+ */
+export function telegramPhotoUrl(storageKey: string): string | null {
+  const base = process.env.APP_BASE_URL;
+  if (!base || !base.startsWith("https://")) return null;
+  return `${base.replace(/\/$/, "")}/api/media/tg/${storageKey.split("/").map(encodeURIComponent).join("/")}.jpg`;
+}
+
 /** Main menu under the greeting and other answers. */
 export async function mainMenu(db: Db, locale: Locale): Promise<ReplyMarkup> {
   const rows: InlineButton[][] = [];
   const catalog = miniAppUrl("/");
   if (catalog) rows.push([{ text: await botText(db, "btnCatalog", locale), web_app: { url: catalog } }]);
   rows.push([
+    { text: await botText(db, "btnNew", locale), callback_data: "new" },
     { text: await botText(db, "btnRentals", locale), callback_data: "rentals" },
-    { text: await botText(db, "btnSupport", locale), callback_data: "support" },
   ]);
-  rows.push([{ text: await botText(db, "btnProfile", locale), callback_data: "profile" }]);
+  rows.push([
+    { text: await botText(db, "btnSupport", locale), callback_data: "support" },
+    { text: await botText(db, "btnProfile", locale), callback_data: "profile" },
+  ]);
   const terms = miniAppUrl("/terms");
   if (terms) rows.push([{ text: await botText(db, "btnTerms", locale), web_app: { url: terms } }]);
   return { inline_keyboard: rows };

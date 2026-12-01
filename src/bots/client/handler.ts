@@ -33,8 +33,10 @@ import {
   showProfile,
   startQuestionnaire,
 } from "./community";
+import { formatUAH } from "@/lib/money";
+import { newestProducts } from "@/server/services/collections";
 import { fill } from "./messages";
-import { botText, mainMenu, miniAppUrl } from "./render";
+import { botText, mainMenu, miniAppUrl, telegramPhotoUrl } from "./render";
 import type { Outgoing } from "./types";
 
 export type { Outgoing } from "./types";
@@ -64,6 +66,29 @@ async function greeting(tx: Tx, chatId: number, customer: Customer): Promise<Out
   let text = fill(await botText(tx, "greeting", customer.locale), { brand: escapeHtml(settings.brand.name) });
   if (!miniAppUrl("/")) text += `\n\n${await botText(tx, "catalogSoon", customer.locale)}`;
   return { kind: "message", chatId, text, replyMarkup: await mainMenu(tx, customer.locale) };
+}
+
+/**
+ * «✨ Новинки» (owner 01.12.2026, D-073): the newest published costumes as photo cards with a button into
+ * the Mini App, then the catalog. Nothing published yet → an honest «наповнюємо» instead of an empty list.
+ */
+const NEW_IN_CHAT = 5;
+async function newArrivals(tx: Tx, chatId: number, customer: Customer): Promise<Outgoing[]> {
+  const locale = customer.locale;
+  const items = await newestProducts(NEW_IN_CHAT);
+  if (items.length === 0) return [{ kind: "message", chatId, text: await botText(tx, "newEmpty", locale), replyMarkup: await mainMenu(tx, locale) }];
+  const out: Outgoing[] = [{ kind: "message", chatId, text: await botText(tx, "newTitle", locale) }];
+  for (const p of items) {
+    const name = escapeHtml(((p.name as Record<string, string> | null)?.[locale] ?? (p.name as Record<string, string> | null)?.uk) || p.slug);
+    let caption = fill(await botText(tx, "newCaption", locale), { name, price: formatUAH(p.priceFrom), deposit: formatUAH(p.deposit) });
+    if (p.salePrice !== null) caption += `\n${fill(await botText(tx, "newCaptionBuy", locale), { sale: formatUAH(p.salePrice) })}`;
+    const view = miniAppUrl(`/costume/${encodeURIComponent(p.slug)}`);
+    const replyMarkup = view ? { inline_keyboard: [[{ text: await botText(tx, "btnView", locale), web_app: { url: view } }]] } : undefined;
+    const photoUrl = p.coverKey ? telegramPhotoUrl(p.coverKey) : null;
+    out.push(photoUrl ? { kind: "photo", chatId, photoUrl, caption, replyMarkup } : { kind: "message", chatId, text: caption, replyMarkup });
+  }
+  out.push({ kind: "message", chatId, text: await botText(tx, "newMore", locale), replyMarkup: await mainMenu(tx, locale) });
+  return out;
 }
 
 async function rentals(tx: Tx, chatId: number, customer: Customer): Promise<Outgoing> {
@@ -122,6 +147,8 @@ async function handleCallback(tx: Tx, cb: NonNullable<TelegramUpdate["callback_q
   const out: Outgoing[] = [{ kind: "answerCallback", callbackId: cb.id }];
   const draft = await getDraft(tx, chatId);
   switch (cb.data) {
+    case "new":
+      return [...out, ...(await newArrivals(tx, chatId, customer))];
     case "rentals":
       return [...out, await rentals(tx, chatId, customer)];
     case "support":
@@ -167,6 +194,11 @@ async function handleCommand(tx: Tx, chatId: number, customer: Customer, text: s
   // Any command ends an unfinished questionnaire (/profile starts it again).
   await clearDraft(tx, chatId);
   switch (command) {
+    case "/new":
+      return newArrivals(tx, chatId, customer);
+    case "/catalog":
+      // The catalog itself is the Mini App: the greeting carries its button and «✨ Новинки».
+      return [await greeting(tx, chatId, customer)];
     case "/rentals":
       return [await rentals(tx, chatId, customer)];
     case "/help":
@@ -222,6 +254,16 @@ async function sendOne(api: TelegramBotApi, o: Outgoing): Promise<void> {
   }
   if (o.kind === "message") {
     await api.sendMessage(o.chatId, o.text, o.replyMarkup ? { reply_markup: o.replyMarkup } : {});
+    return;
+  }
+  if (o.kind === "photo") {
+    try {
+      await api.sendPhoto(o.chatId, o.photoUrl, o.caption, o.replyMarkup ? { reply_markup: o.replyMarkup } : {});
+    } catch (error) {
+      // Telegram could not fetch the photo: the same card as text, so the costume is not lost.
+      if (!(error instanceof TelegramApiError) || error.isPermanent) throw error;
+      await api.sendMessage(o.chatId, o.caption, o.replyMarkup ? { reply_markup: o.replyMarkup } : {});
+    }
     return;
   }
   // Group greeting: deep link into the bot (/start g starts the questionnaire), deleted later.

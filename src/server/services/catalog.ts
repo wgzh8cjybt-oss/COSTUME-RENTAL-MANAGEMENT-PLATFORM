@@ -173,14 +173,17 @@ export async function updateProduct(actor: Actor, raw: z.input<typeof updateProd
   await authorize(actor, Permission.CATALOG_MANAGE, "product.update");
   try {
     return await withTransaction(async (tx) => {
+      let publishedAt: Date | undefined;
       if (input.patch.status === "PUBLISHED") {
-        const current = await tx.product.findUnique({ where: { id: input.productId }, select: { dayPrice: true, deposit: true } });
+        const current = await tx.product.findUnique({ where: { id: input.productId }, select: { dayPrice: true, deposit: true, publishedAt: true } });
         if (!current) throw new DomainError("NOT_FOUND", "Product not found");
         if ((input.patch.dayPrice ?? current.dayPrice) === null || (input.patch.deposit ?? current.deposit) === null) {
           throw new DomainError("VALIDATION", "Set the day price and the deposit before publishing", { reason: "price_required" });
         }
+        // The first publication makes it a «новинка» (D-073); taking it off and back keeps the date.
+        if (!current.publishedAt) publishedAt = new Date();
       }
-      const product = await tx.product.update({ where: { id: input.productId }, data: input.patch });
+      const product = await tx.product.update({ where: { id: input.productId }, data: { ...input.patch, ...(publishedAt ? { publishedAt } : {}) } });
       await audit(tx, actor, "product.update", { type: "Product", id: product.id }, input.patch as Prisma.InputJsonValue);
       return product;
     });

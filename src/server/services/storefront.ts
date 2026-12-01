@@ -69,20 +69,30 @@ export async function listProducts(raw: z.input<typeof productListQuery>) {
   };
   const products = await db.product.findMany({
     where,
-    include: {
-      variants: { where: { isActive: true }, orderBy: { sortOrder: "asc" } },
-      photos: { where: { isVisible: true }, include: { originalAsset: true, processedAsset: true }, orderBy: [{ isCover: "desc" }, { sortOrder: "asc" }], take: 1 },
-      category: { select: { slug: true, name: true } },
-    },
+    include: CARD_INCLUDE,
     orderBy: [{ isRecommended: "desc" }, { createdAt: "desc" }],
     take: 300,
   });
+  return toProductCards(products)
+    .filter((p) => (query.minPrice === undefined || p.priceFrom >= query.minPrice) && (query.maxPrice === undefined || p.priceFrom <= query.maxPrice));
+}
+
+/** What a catalog card needs (the list, collections «Підбірки», the bot's «Новинки»). */
+export const CARD_INCLUDE = {
+  variants: { where: { isActive: true }, orderBy: { sortOrder: "asc" } },
+  photos: { where: { isVisible: true }, include: { originalAsset: true, processedAsset: true }, orderBy: [{ isCover: "desc" }, { sortOrder: "asc" }], take: 1 },
+  category: { select: { slug: true, name: true } },
+} satisfies Prisma.ProductInclude;
+type CardProduct = Prisma.ProductGetPayload<{ include: typeof CARD_INCLUDE }>;
+
+export function toProductCards(products: CardProduct[]) {
   return products
     // Published costumes always have a price (database rule); the filter only makes it visible to the types.
-    .filter((p): p is typeof p & { dayPrice: number; deposit: number } => p.dayPrice !== null && p.deposit !== null)
+    .filter((p): p is CardProduct & { dayPrice: number; deposit: number } => p.dayPrice !== null && p.deposit !== null)
     .map((p) => {
       const prices = p.variants.map((v) => v.dayPrice ?? p.dayPrice);
       const cover = p.photos[0];
+      // Customers see the processed photo only once the owner approved it (D-002).
       const coverAsset = cover && cover.approvalStatus === "APPROVED" && cover.processedAsset ? cover.processedAsset : cover?.originalAsset;
       return {
         id: p.id,
@@ -98,10 +108,12 @@ export async function listProducts(raw: z.input<typeof productListQuery>) {
         salePrice: p.salePrice,
         sizes: p.variants.map((v) => v.sizeLabel),
         coverUrl: coverAsset ? mediaUrl(coverAsset.storageKey) : null,
+        /** Storage key of the cover, for the bot's photo cards. */
+        coverKey: coverAsset?.storageKey ?? null,
       };
-    })
-    .filter((p) => (query.minPrice === undefined || p.priceFrom >= query.minPrice) && (query.maxPrice === undefined || p.priceFrom <= query.maxPrice));
+    });
 }
+export type ProductCard = ReturnType<typeof toProductCards>[number];
 
 export async function getProductBySlug(slug: string) {
   const db = getPrisma();

@@ -429,8 +429,11 @@ model Product {
   videoUrl          String?
   /// Purchase cost for payback analytics (kopecks, optional; units may override).
   purchaseCost      Int?
+  /// First time the costume was published: «✨ Новинки» in the catalog and the bot (D-073).
+  publishedAt       DateTime?               @db.Timestamptz(3)
   createdAt         DateTime                @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime                @updatedAt @db.Timestamptz(3)
+  collections       CollectionProduct[]
   variants          ProductVariant[]
   units             CostumeUnit[]
   kitComponents     KitComponent[]
@@ -439,6 +442,33 @@ model Product {
   accessoryFor      ProductAccessory[]      @relation("AccessoryOf")
   photos            ProductPhoto[]
   bookingItems      BookingItem[]
+}
+
+/// «Підбірки» of the client catalog made by the owner, e.g. «🎄 Новий рік» (D-073). Automatic ones
+/// (Новинки, Популярне, Рекомендуємо) are computed from the catalog, not stored. Hidden, not deleted.
+model Collection {
+  id        String              @id @default(uuid(7)) @db.Uuid
+  slug      String              @unique
+  name      Json
+  emoji     String?
+  sortOrder Int                 @default(0)
+  isActive  Boolean             @default(true)
+  createdAt DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime            @updatedAt @db.Timestamptz(3)
+  products  CollectionProduct[]
+}
+
+/// A costume in a collection (presentation only: removing it from a collection deletes the row).
+model CollectionProduct {
+  collectionId String     @db.Uuid
+  collection   Collection @relation(fields: [collectionId], references: [id])
+  productId    String     @db.Uuid
+  product      Product    @relation(fields: [productId], references: [id])
+  sortOrder    Int        @default(0)
+  createdAt    DateTime   @default(now()) @db.Timestamptz(3)
+
+  @@id([collectionId, productId])
+  @@index([productId])
 }
 
 /// Size / height variant. Every product has at least one variant (one-size products: one row).

@@ -1,9 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { getPrisma } from "@/server/db/client";
-import { isUniqueViolation, withTransaction } from "@/server/db/tx";
+import { isUniqueViolation, withTransaction, type Tx } from "@/server/db/tx";
 import { SYSTEM_ACTOR, type Actor } from "@/server/auth/actor";
 import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
@@ -13,32 +13,74 @@ import { audit } from "./audit";
 import { registerPhotoInTx } from "./media";
 
 /**
- * The owner's own costumes (D-071): the 12 photos the owner sent in the chat (30.11.2026), shipped with
- * the app in `assets/starter-catalog`. The owner picks which to add; each becomes a DRAFT with its
- * photo (queued for background removal like any upload), a name and an SKU in the format of the «i»
- * hint. Prices, deposit, units and sizes are left to the owner (owner 30.11: «цены укажем через
- * админ-панель, экземпляры выставим сами»): a draft without a price cannot be published.
+ * The owner's own costumes (D-071): the 35 photos the owner sent in the chat on 30.11.2026, shipped with
+ * the app in `assets/starter-catalog`. 33 of them show 27 costumes (some costumes have 2–3 photos); two
+ * are adverts (a «Вечірка 90-х» poster and a post with prices), not catalog photos. Each costume becomes
+ * a DRAFT with its photos (queued for background removal like any upload), a name and an SKU in the
+ * format of the «i» hint. Prices, deposit, units and sizes are left to the owner (owner 30.11: «цены
+ * укажем через админ-панель, экземпляры выставим сами»): a draft without a price cannot be published.
  * Names and colours are read from the photos — the owner can rename anything.
+ * Batch 1: the 12 photos used first (D-071); batch 2 (01.12, owner: «я тебе скидывал 35 фотографий»):
+ * the other costumes, more photos of two batch-1 costumes and two starter collections (D-073).
  */
-type StarterCostume = { n: number; sku: string; name: string; color: string | null; inflatable: boolean; file: string };
+type StarterCostume = {
+  n: number; batch: 1 | 2; sku: string; name: string; color: string | null; inflatable: boolean;
+  /** The first one is the cover. */
+  files: string[];
+};
 
 export const STARTER_COSTUMES: readonly StarterCostume[] = [
-  { n: 1, sku: "ADL-SHEIKH-01", name: "Арабський шейх (біла кандура)", color: "білий", inflatable: false, file: "costume-01.jpg" },
-  { n: 2, sku: "ADL-SHEIKH-02", name: "Арабський шейх (кандура із золотим кантом)", color: "білий", inflatable: false, file: "costume-02.jpg" },
-  { n: 3, sku: "ADL-SNOWMAIDEN-01", name: "Снігуронька", color: "синій", inflatable: false, file: "costume-03.jpg" },
-  { n: 4, sku: "INF-RACCOON-01", name: "Надувний єнот", color: "сірий", inflatable: true, file: "costume-04.jpg" },
-  { n: 5, sku: "ADL-RETRO80-01", name: "Спортивний костюм 80-х (бузковий)", color: "бузковий", inflatable: false, file: "costume-05.jpg" },
-  { n: 6, sku: "INF-FROG-01", name: "Надувна жаба", color: "зелений", inflatable: true, file: "costume-06.jpg" },
-  { n: 7, sku: "ADL-RETRO80-02", name: "Спортивний костюм 80-х (яскравий принт)", color: "різнокольоровий", inflatable: false, file: "costume-07.jpg" },
-  { n: 8, sku: "INF-POLARBEAR-01", name: "Надувний білий ведмідь", color: "білий", inflatable: true, file: "costume-08.jpg" },
-  { n: 9, sku: "INF-TREX-01", name: "Надувний динозавр T-Rex", color: null, inflatable: true, file: "costume-09.jpg" },
-  { n: 10, sku: "ADL-GRINCH-01", name: "Грінч", color: "зелений", inflatable: false, file: "costume-10.jpg" },
-  { n: 11, sku: "ADL-SANTA-01", name: "Санта Клаус", color: "червоний", inflatable: false, file: "costume-11.jpg" },
-  { n: 12, sku: "INF-CAT-01", name: "Надувний рудий кіт", color: "рудий", inflatable: true, file: "costume-12.jpg" },
+  { n: 1, batch: 1, sku: "ADL-SHEIKH-01", name: "Арабський шейх (біла кандура)", color: "білий", inflatable: false, files: ["costume-01.jpg", "adl-sheikh-01-2.jpg"] },
+  { n: 2, batch: 1, sku: "ADL-SHEIKH-02", name: "Арабський шейх (кандура із золотим кантом)", color: "білий", inflatable: false, files: ["costume-02.jpg"] },
+  { n: 3, batch: 1, sku: "ADL-SNOWMAIDEN-01", name: "Снігуронька", color: "синій", inflatable: false, files: ["costume-03.jpg"] },
+  { n: 4, batch: 1, sku: "INF-RACCOON-01", name: "Надувний єнот", color: "сірий", inflatable: true, files: ["costume-04.jpg"] },
+  { n: 5, batch: 1, sku: "ADL-RETRO80-01", name: "Спортивний костюм 80-х (бузковий)", color: "бузковий", inflatable: false, files: ["costume-05.jpg"] },
+  { n: 6, batch: 1, sku: "INF-FROG-01", name: "Надувна жаба", color: "зелений", inflatable: true, files: ["costume-06.jpg"] },
+  { n: 7, batch: 1, sku: "ADL-RETRO80-02", name: "Спортивний костюм 80-х (яскравий принт)", color: "різнокольоровий", inflatable: false, files: ["costume-07.jpg"] },
+  { n: 8, batch: 1, sku: "INF-POLARBEAR-01", name: "Надувний білий ведмідь", color: "білий", inflatable: true, files: ["costume-08.jpg"] },
+  { n: 9, batch: 1, sku: "INF-TREX-01", name: "Надувний динозавр T-Rex", color: null, inflatable: true, files: ["costume-09.jpg"] },
+  { n: 10, batch: 1, sku: "ADL-GRINCH-01", name: "Грінч", color: "зелений", inflatable: false, files: ["costume-10.jpg", "adl-grinch-01-2.jpg", "adl-grinch-01-3.jpg"] },
+  { n: 11, batch: 1, sku: "ADL-SANTA-01", name: "Санта Клаус", color: "червоний", inflatable: false, files: ["costume-11.jpg"] },
+  { n: 12, batch: 1, sku: "INF-CAT-01", name: "Надувний рудий кіт", color: "рудий", inflatable: true, files: ["costume-12.jpg"] },
+  { n: 13, batch: 2, sku: "INF-KOALA-01", name: "Надувна коала", color: "сірий", inflatable: true, files: ["inf-koala-01-1.jpg"] },
+  { n: 14, batch: 2, sku: "INF-HAMSTER-01", name: "Надувний хом’ячок", color: "рудий", inflatable: true, files: ["inf-hamster-01-1.jpg"] },
+  { n: 15, batch: 2, sku: "INF-MOUSE-01", name: "Надувна мишка", color: "сірий", inflatable: true, files: ["inf-mouse-01-1.jpg"] },
+  { n: 16, batch: 2, sku: "ADL-ELF-01", name: "Ельф", color: "зелений", inflatable: false, files: ["adl-elf-01-1.jpg"] },
+  { n: 17, batch: 2, sku: "ADL-DIDMOROZ-01", name: "Дід Мороз (червоний)", color: "червоний", inflatable: false, files: ["adl-didmoroz-01-1.jpg"] },
+  { n: 18, batch: 2, sku: "ADL-DIDMOROZ-02", name: "Дід Мороз (синій)", color: "синій", inflatable: false, files: ["adl-didmoroz-02-1.jpg"] },
+  { n: 19, batch: 2, sku: "ADL-GRINCH-02", name: "Грінч (хутряний, із шарфом)", color: "зелений", inflatable: false, files: ["adl-grinch-02-1.jpg"] },
+  { n: 20, batch: 2, sku: "ADL-AEROBICS80-01", name: "Костюм аеробіки 80-х", color: "рожевий", inflatable: false, files: ["adl-aerobics80-01-1.jpg"] },
+  { n: 21, batch: 2, sku: "ADL-RETRO80-03", name: "Спортивний костюм 80-х (синьо-рожевий)", color: "синій", inflatable: false, files: ["adl-retro80-03-1.jpg"] },
+  { n: 22, batch: 2, sku: "ADL-RETRO80-04", name: "Атласний спортивний костюм 80-х (рожевий)", color: "рожевий", inflatable: false, files: ["adl-retro80-04-1.jpg", "adl-retro80-04-2.jpg"] },
+  { n: 23, batch: 2, sku: "ADL-RETRO80-05", name: "Атласний спортивний костюм 80-х (блакитний)", color: "блакитний", inflatable: false, files: ["adl-retro80-05-1.jpg"] },
+  { n: 24, batch: 2, sku: "ADL-RETRO80-06", name: "Атласний спортивний костюм 80-х (фіолетовий)", color: "фіолетовий", inflatable: false, files: ["adl-retro80-06-1.jpg"] },
+  { n: 25, batch: 2, sku: "ADL-RETRO80-07", name: "Атласний спортивний костюм 80-х (чорний)", color: "чорний", inflatable: false, files: ["adl-retro80-07-1.jpg"] },
+  { n: 26, batch: 2, sku: "ADL-RETRO80-08", name: "Спортивний костюм 80-х (неоновий леопард)", color: "різнокольоровий", inflatable: false, files: ["adl-retro80-08-1.jpg", "adl-retro80-08-2.jpg"] },
+  { n: 27, batch: 2, sku: "ADL-BOMBER90-01", name: "Бомбер 90-х (яскравий принт)", color: "різнокольоровий", inflatable: false, files: ["adl-bomber90-01-1.jpg", "adl-bomber90-01-2.jpg"] },
+];
+
+/**
+ * Two collections made from the owner's photos (D-073): New Year costumes (it is December), and the party
+ * of the owner's own poster («Готуєшся до дня народження чи корпоративу в стилі 90-х?»). Created once,
+ * only if the owner has none with that address; the owner renames, refills or hides them freely.
+ */
+export const STARTER_COLLECTIONS: ReadonlyArray<{ slug: string; name: string; emoji: string; skus: string[] }> = [
+  {
+    slug: "novyi-rik", name: "Новий рік", emoji: "🎄",
+    skus: ["ADL-SANTA-01", "ADL-DIDMOROZ-01", "ADL-DIDMOROZ-02", "ADL-SNOWMAIDEN-01", "ADL-GRINCH-01", "ADL-GRINCH-02", "ADL-ELF-01"],
+  },
+  {
+    slug: "vechirka-90-kh", name: "Вечірка в стилі 90-х", emoji: "🕺",
+    skus: [
+      "ADL-RETRO80-01", "ADL-RETRO80-02", "ADL-RETRO80-03", "ADL-RETRO80-04", "ADL-RETRO80-05", "ADL-RETRO80-06", "ADL-RETRO80-07",
+      "ADL-RETRO80-08", "ADL-AEROBICS80-01", "ADL-BOMBER90-01",
+    ],
+  },
 ];
 
 const ASSETS = path.join(process.cwd(), "assets", "starter-catalog");
 const MIME: Record<string, "image/jpeg" | "image/png"> = { jpg: "image/jpeg", png: "image/png" };
+const STARTER_SKUS = new Set(STARTER_COSTUMES.map((c) => c.sku));
 
 /** «Надувний динозавр T-Rex» and «надувний динозавр» are the same costume for the owner's eye. */
 const normal = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -50,13 +92,16 @@ function similarTo(name: string, existing: Array<{ name: string; sku: string }>)
   }) ?? null;
 }
 
-/** Which costumes are already in the catalog (by SKU) and which look like one the owner made by hand. */
+/**
+ * Which costumes are already in the catalog (by SKU) and which look like one the owner made by hand
+ * (the owner's own costumes only: two starter ones like «Грінч» and «Грінч (хутряний…)» are different).
+ */
 async function starterStatus() {
   const products = await getPrisma().product.findMany({ select: { sku: true, name: true } });
   const bySku = new Set(products.map((p) => p.sku));
-  const names = products.map((p) => ({ sku: p.sku, name: (p.name as { uk?: string } | null)?.uk ?? "" }));
+  const handMade = products.filter((p) => !STARTER_SKUS.has(p.sku)).map((p) => ({ sku: p.sku, name: (p.name as { uk?: string } | null)?.uk ?? "" }));
   return STARTER_COSTUMES.map((c) => {
-    const similar = bySku.has(c.sku) ? null : similarTo(c.name, names);
+    const similar = bySku.has(c.sku) ? null : similarTo(c.name, handMade);
     return { costume: c, exists: bySku.has(c.sku), similar: similar ? `${similar.name} (${similar.sku})` : null };
   });
 }
@@ -68,7 +113,7 @@ export async function listStarterCatalog(actor: Actor) {
     (await starterStatus()).map(async ({ costume: c, exists, similar }) => {
       const thumb = await readFile(path.join(ASSETS, `thumb-${String(c.n).padStart(2, "0")}.jpg`)).catch(() => null);
       return {
-        n: c.n, sku: c.sku, name: c.name, inflatable: c.inflatable, exists, similar,
+        n: c.n, sku: c.sku, name: c.name, inflatable: c.inflatable, photos: c.files.length, exists, similar,
         thumb: thumb ? `data:image/jpeg;base64,${thumb.toString("base64")}` : null,
       };
     }),
@@ -76,37 +121,70 @@ export async function listStarterCatalog(actor: Actor) {
   return { items, storage: getStorage() !== null };
 }
 
+/** Claims a one-time job under a lock: true for exactly one caller, ever. */
+async function claimOnce(marker: string, data: Record<string, number>): Promise<boolean> {
+  return withTransaction(async (tx) => {
+    const [lock] = await tx.$queryRaw<Array<{ ok: boolean }>>`SELECT pg_try_advisory_xact_lock(hashtext('starter-catalog-auto')) AS ok`;
+    if (!lock?.ok || (await tx.auditLog.findFirst({ where: { action: marker }, select: { id: true } }))) return false;
+    await tx.auditLog.create({ data: { actorType: "SYSTEM", action: marker, data } });
+    return true;
+  });
+}
+
+const MARKERS: Record<1 | 2, string> = { 1: "catalog.starter_auto", 2: "catalog.starter_auto:2" };
+
 /**
  * Owner 01.12.2026 («сделай мне это в бот-аппе»): the worker adds the owner's costumes by itself, so nobody
- * has to press the button. It runs once per database (a marker in the audit log, claimed under a lock, so
- * two workers cannot both run it and a costume the owner later removes or renames is never brought back),
- * and only when photo storage works. Costumes already in the catalog and ones that look like a costume the
- * owner made by hand are left out; those stay in the panel card to add by choice.
+ * has to press the button. Each batch runs once per database (a marker in the audit log, claimed under a
+ * lock, so two workers cannot both run it and a costume the owner later removes or renames is never
+ * brought back), and only when photo storage works. Costumes already in the catalog and ones that look like
+ * a costume the owner made by hand are left out; those stay in the panel card to add by choice.
+ * Batch 2 also adds the new photos of batch-1 costumes that are already there, and the starter collections.
  */
 export async function autoImportStarterCatalog(opts: { storage?: ObjectStorage | null; now?: Date } = {}) {
   const storage = opts.storage === undefined ? getStorage() : opts.storage;
   if (!storage) return { ran: false as const, reason: "no_storage" as const };
-  const claimed = await withTransaction(async (tx) => {
-    const [lock] = await tx.$queryRaw<Array<{ ok: boolean }>>`SELECT pg_try_advisory_xact_lock(hashtext('starter-catalog-auto')) AS ok`;
-    if (!lock?.ok || (await tx.auditLog.findFirst({ where: { action: "catalog.starter_auto" }, select: { id: true } }))) return false;
-    await tx.auditLog.create({ data: { actorType: "SYSTEM", action: "catalog.starter_auto", data: { costumes: STARTER_COSTUMES.length } } });
-    return true;
-  });
-  if (!claimed) return { ran: false as const, reason: "done_before" as const };
-  const status = await starterStatus();
-  const skus = status.filter((s) => !s.exists && !s.similar).map((s) => s.costume.sku);
-  const leftForOwner = status.filter((s) => !s.exists && s.similar).map((s) => s.costume.sku);
-  if (skus.length === 0) return { ran: true as const, created: [], skipped: [], leftForOwner };
-  const res = await importStarterCatalog(SYSTEM_ACTOR, { skus }, { storage, now: opts.now });
-  return { ran: true as const, ...res, leftForOwner };
+  const result = { created: [] as Array<{ sku: string; productId: string }>, skipped: [] as string[], leftForOwner: [] as string[], photosAdded: 0, collections: [] as string[] };
+  let ran = false;
+  for (const batch of [1, 2] as const) {
+    if (!(await claimOnce(MARKERS[batch], { costumes: STARTER_COSTUMES.filter((c) => c.batch === batch).length }))) continue;
+    ran = true;
+    const status = (await starterStatus()).filter((s) => s.costume.batch === batch);
+    result.leftForOwner.push(...status.filter((s) => !s.exists && s.similar).map((s) => s.costume.sku));
+    const skus = status.filter((s) => !s.exists && !s.similar).map((s) => s.costume.sku);
+    if (skus.length) {
+      const res = await importStarterCatalog(SYSTEM_ACTOR, { skus }, { storage, now: opts.now });
+      result.created.push(...res.created);
+      result.skipped.push(...res.skipped);
+    }
+    if (batch === 2) {
+      result.photosAdded += await addMissingPhotos(storage, STARTER_COSTUMES.filter((c) => c.batch === 1 && c.files.length > 1), opts.now);
+      result.collections.push(...(await createStarterCollections()));
+    }
+  }
+  return ran ? { ran: true as const, ...result } : { ran: false as const, reason: "done_before" as const };
 }
 
 export const importStarterInput = z.object({ skus: z.array(z.string()).min(1).max(STARTER_COSTUMES.length) });
 
+type StoredPhoto = { key: string; mimeType: "image/jpeg" | "image/png"; size: number; checksum: string; file: string };
+
+/** Puts a photo into storage first, so a costume never appears without it. */
+async function storePhoto(storage: ObjectStorage, productId: string, file: string): Promise<StoredPhoto> {
+  const bytes = new Uint8Array(await readFile(path.join(ASSETS, file)));
+  const ext = file.split(".").pop()!;
+  const key = `products/${productId}/${randomUUID()}.${ext}`;
+  await storage.put(key, bytes, MIME[ext]!);
+  return { key, mimeType: MIME[ext]!, size: bytes.byteLength, checksum: createHash("sha256").update(bytes).digest("hex"), file };
+}
+
+async function attach(tx: Tx, actor: Actor, productId: string, p: StoredPhoto, now?: Date) {
+  await registerPhotoInTx(tx, actor, { productId, asset: { storageKey: p.key, mimeType: p.mimeType, sizeBytes: p.size, checksum: p.checksum } }, { now });
+}
+
 /**
- * Adds the chosen costumes as drafts, each with its photo, in one transaction per costume (the photo is
- * stored first, so a costume never appears without it). Costumes already in the catalog are skipped,
- * so pressing the button twice adds nothing twice.
+ * Adds the chosen costumes as drafts, each with all its photos, in one transaction per costume. Costumes
+ * already in the catalog are skipped, so pressing the button twice adds nothing twice.
  */
 export async function importStarterCatalog(actor: Actor, raw: z.input<typeof importStarterInput>, opts: { storage?: ObjectStorage | null; now?: Date } = {}) {
   const { skus } = parseInput(importStarterInput, raw);
@@ -123,11 +201,9 @@ export async function importStarterCatalog(actor: Actor, raw: z.input<typeof imp
       skipped.push(c.sku);
       continue;
     }
-    const bytes = new Uint8Array(await readFile(path.join(ASSETS, c.file)));
-    const ext = c.file.split(".").pop()!;
     const productId = randomUUID();
-    const key = `products/${productId}/${randomUUID()}.${ext}`;
-    await storage.put(key, bytes, MIME[ext]!);
+    const photos: StoredPhoto[] = [];
+    for (const file of c.files) photos.push(await storePhoto(storage, productId, file));
     try {
       await withTransaction(async (tx) => {
         await tx.product.create({
@@ -137,8 +213,8 @@ export async function importStarterCatalog(actor: Actor, raw: z.input<typeof imp
             variants: { create: [{ sizeLabel: "Один розмір", sortOrder: 0 }] },
           },
         });
-        await registerPhotoInTx(tx, actor, { productId, asset: { storageKey: key, mimeType: MIME[ext]!, sizeBytes: bytes.byteLength } }, { now: opts.now });
-        await audit(tx, actor, "catalog.starter_import", { type: "Product", id: productId }, { sku: c.sku, photo: c.file });
+        for (const p of photos) await attach(tx, actor, productId, p, opts.now);
+        await audit(tx, actor, "catalog.starter_import", { type: "Product", id: productId }, { sku: c.sku, photos: c.files });
       });
       created.push({ sku: c.sku, productId });
     } catch (e) {
@@ -148,4 +224,53 @@ export async function importStarterCatalog(actor: Actor, raw: z.input<typeof imp
     }
   }
   return { created, skipped };
+}
+
+/**
+ * New photos of costumes already in the catalog (batch 2: the Grinch and the sheikh): added after the
+ * existing ones, never as the cover, and never twice (same file = same checksum).
+ */
+async function addMissingPhotos(storage: ObjectStorage, costumes: StarterCostume[], now?: Date): Promise<number> {
+  const db = getPrisma();
+  let added = 0;
+  for (const c of costumes) {
+    const product = await db.product.findUnique({ where: { sku: c.sku }, select: { id: true, photos: { select: { originalAsset: { select: { checksum: true } } } } } });
+    if (!product) continue;
+    const have = new Set(product.photos.map((p) => p.originalAsset.checksum).filter(Boolean));
+    for (const file of c.files.slice(1)) {
+      const bytes = await readFile(path.join(ASSETS, file));
+      if (have.has(createHash("sha256").update(bytes).digest("hex"))) continue;
+      const stored = await storePhoto(storage, product.id, file);
+      await withTransaction(async (tx) => {
+        await attach(tx, SYSTEM_ACTOR, product.id, stored, now);
+        await audit(tx, SYSTEM_ACTOR, "catalog.starter_photo", { type: "Product", id: product.id }, { sku: c.sku, photo: file });
+      });
+      have.add(stored.checksum);
+      added++;
+    }
+  }
+  return added;
+}
+
+/** The starter collections, filled with the starter costumes that are in the catalog (D-073). */
+async function createStarterCollections(): Promise<string[]> {
+  const db = getPrisma();
+  const made: string[] = [];
+  for (const s of STARTER_COLLECTIONS) {
+    if (await db.collection.findUnique({ where: { slug: s.slug }, select: { id: true } })) continue;
+    const products = await db.product.findMany({ where: { sku: { in: s.skus } }, select: { id: true, sku: true } });
+    const ordered = s.skus.map((sku) => products.find((p) => p.sku === sku)).filter((p): p is { id: string; sku: string } => Boolean(p));
+    await withTransaction(async (tx) => {
+      const last = await tx.collection.findFirst({ orderBy: { sortOrder: "desc" }, select: { sortOrder: true } });
+      const collection = await tx.collection.create({
+        data: {
+          slug: s.slug, name: { uk: s.name }, emoji: s.emoji, sortOrder: (last?.sortOrder ?? -1) + 1,
+          products: { create: ordered.map((p, i) => ({ productId: p.id, sortOrder: i })) },
+        },
+      });
+      await audit(tx, SYSTEM_ACTOR, "collection.create", { type: "Collection", id: collection.id }, { name: s.name, starter: true, costumes: ordered.length });
+    });
+    made.push(s.slug);
+  }
+  return made;
 }

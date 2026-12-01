@@ -14,6 +14,9 @@ type Category = { id: string; slug: string; name: unknown };
 type ProductCard = {
   id: string; slug: string; name: unknown; isInflatable: boolean; priceFrom: number; deposit: number; sizes: string[]; coverUrl: string | null;
 };
+/** «Підбірки» above the catalog (D-073). */
+type Collection = { key: string; kind: "OWN" | "RECOMMENDED" | "NEW" | "POPULAR"; name: unknown; emoji: string | null; products: ProductCard[] };
+const COLLECTION_TITLE = { RECOMMENDED: "collections.recommended", NEW: "collections.new", POPULAR: "collections.popular" } as const;
 
 export function CatalogScreen() {
   const { t, locale } = useApp();
@@ -28,6 +31,7 @@ export function CatalogScreen() {
   }, [q]);
 
   const categories = useFetch<{ categories: Category[] }>("/api/storefront/categories").data?.categories ?? [];
+  const collections = useFetch<{ collections: Collection[] }>("/api/storefront/collections").data?.collections ?? [];
   const params = new URLSearchParams();
   if (debouncedQ) params.set("q", debouncedQ);
   if (category) params.set("category", category);
@@ -73,6 +77,35 @@ export function CatalogScreen() {
         !filtered
           ? <EmptyState title={t("catalog.empty")} text={t("catalog.emptyText")} />
           : <EmptyState title={t("catalog.notFound")} text={t("catalog.notFoundText")} />
+      )}
+      {/* Collections only on the plain catalog: a search or a filter shows just the results. */}
+      {!error && !filtered && products && products.length > 0 && collections.length > 0 && (
+        <div className="mb-5 space-y-5">
+          {collections.map((c) => (
+            <section key={c.key} aria-label={c.kind === "OWN" ? pick(c.name, locale) : t(COLLECTION_TITLE[c.kind])}>
+              <h2 className="mb-2 px-1 font-display text-[17px] font-bold">
+                {c.emoji ? `${c.emoji} ` : ""}{c.kind === "OWN" ? pick(c.name, locale) : t(COLLECTION_TITLE[c.kind])}
+              </h2>
+              <ul className="no-scrollbar -mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-1">
+                {c.products.map((p) => (
+                  <li key={p.id} className="w-[42%] shrink-0 snap-start">
+                    <Link href={`/costume/${p.slug}`} className="block overflow-hidden rounded-3xl bg-section active:scale-[0.99]">
+                      <Photo url={p.coverUrl} alt={pick(p.name, locale)} className="aspect-[4/5] w-full" />
+                      <div className="space-y-0.5 p-2.5">
+                        <p className="line-clamp-2 text-[14px] font-semibold leading-snug">{pick(p.name, locale)}</p>
+                        <p className="text-[13px]">
+                          <span className="text-hint">{t("common.from")} </span>
+                          <span className="font-bold text-accent">{formatMoney(p.priceFrom)}</span>
+                        </p>
+                      </div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+          <h2 className="px-1 font-display text-[17px] font-bold">{t("collections.allItems")}</h2>
+        </div>
       )}
       {!error && products && products.length > 0 && (
         <ul className="grid grid-cols-2 gap-3">

@@ -80,6 +80,13 @@ export class TelegramBotApi {
     });
   }
 
+  /** A photo by URL (Telegram downloads it, up to 5 MB) with an HTML caption (up to 1024 characters). */
+  sendPhoto(chatId: number | bigint | string, photoUrl: string, caption: string, extra: { reply_markup?: AnyReplyMarkup } = {}) {
+    return this.call<{ message_id: number }>("sendPhoto", {
+      chat_id: chatId.toString(), photo: photoUrl, caption, parse_mode: "HTML", ...extra,
+    });
+  }
+
   editMessageText(chatId: number | bigint, messageId: number, text: string, replyMarkup?: ReplyMarkup) {
     return this.call<unknown>("editMessageText", {
       chat_id: chatId.toString(), message_id: messageId, text, parse_mode: "HTML",
