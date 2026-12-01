@@ -4,14 +4,15 @@ import { reconcileCardPayments } from "@/server/services/payments";
 import { adminBotApi, clientBotApi } from "@/server/integrations/telegram/bot-api";
 import { sendAdminNotifications, sendClientNotifications } from "./notification-sender";
 import { processDuePhotos } from "./photo-processor";
-import { applyOwnerPriceSheets, autoImportStarterCatalog, publishStarterAtZero } from "@/server/services/starter-catalog";
+import { applyOwnerPriceSheets, approveStarterPhotos, autoImportStarterCatalog, publishStarterAtZero } from "@/server/services/starter-catalog";
 import { claimJobs, completeJob, failJob, jobHandlers } from "./queue";
 import "./handlers"; // registers job handlers (stage 6C: delete group greetings)
 
 /**
  * Background work (one loop per process):
  * - every 5 s: send queued notifications through the client and admin bots;
- * - every 60 s: expire unpaid holds, mark overdue rentals, queue return reminders, run jobs;
+ * - every 60 s: expire unpaid holds, mark overdue rentals, queue return reminders, run jobs, approve the
+ *   owner's checked starter photos once processed (D-077);
  * - every 10 s: background removal for queued catalog photos (D-002). It runs alongside, not inside the
  *   tick: one photo takes ~10–20 s in a separate process, and notifications must not wait for it.
  * Without bot tokens notifications simply stay queued (nothing is faked).
@@ -25,7 +26,22 @@ const SLOW_EVERY = 12;
 
 const log = (data: Record<string, unknown>) => console.log(JSON.stringify({ at: new Date().toISOString(), ...data }));
 
+/** Owner: «Я одобряю фотографии» — asked until every starter photo is processed and handled (D-077). */
+let starterPhotosOpen = true;
+
+async function approveOwnerPhotos() {
+  if (!starterPhotosOpen) return;
+  try {
+    const r = await approveStarterPhotos();
+    if (r.approved.length) log({ starterPhotosApproved: r.approved.length });
+    starterPhotosOpen = r.matched === 0 || r.waiting > 0;
+  } catch (error) {
+    console.error(JSON.stringify({ worker: "starter-photos", error: error instanceof Error ? error.message : String(error) }));
+  }
+}
+
 async function slowTick() {
+  await approveOwnerPhotos();
   const expired = await expireUnpaidHolds();
   const overdue = await markOverdueBookings();
   const reminders = await enqueueReturnReminders();

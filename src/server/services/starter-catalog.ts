@@ -376,3 +376,76 @@ export async function publishStarterAtZero(now = new Date()) {
   }
   return { published };
 }
+
+/**
+ * Starter photos whose processed version is NOT approved by itself (D-077): looked at one by one (the same
+ * model and settings run on the same files) — here the background removal took away part of the costume,
+ * kept a piece of furniture or half-erased a label. The original stays in the catalog and the panel still
+ * offers «Схвалити»/«Відхилити» for them.
+ */
+export const STARTER_PHOTOS_KEEP_ORIGINAL: ReadonlySet<string> = new Set([
+  "adl-sheikh-01-2.jpg", // the gold chain and the moustache of the set disappear
+  "adl-grinch-01-2.jpg", // the sofa stays as if it were part of the costume
+  "adl-grinch-01-3.jpg", // «7 PCS» half-erased
+  "adl-aerobics80-01-1.jpg", // the colour/size label half-erased
+]);
+
+const STARTER_PHOTO_APPROVE = "catalog.starter_photo_approve";
+let starterPhotoChecksums: Promise<Map<string, { sku: string; file: string }>> | null = null;
+
+/** sha256 of each starter file to approve → its costume and file (the files never change, so once per process). */
+function approvableStarterPhotos() {
+  starterPhotoChecksums ??= (async () => {
+    const map = new Map<string, { sku: string; file: string }>();
+    for (const c of STARTER_COSTUMES) {
+      for (const file of c.files) {
+        if (STARTER_PHOTOS_KEEP_ORIGINAL.has(file)) continue;
+        map.set(createHash("sha256").update(await readFile(path.join(ASSETS, file))).digest("hex"), { sku: c.sku, file });
+      }
+    }
+    return map;
+  })().catch((error: unknown) => {
+    starterPhotoChecksums = null;
+    throw error;
+  });
+  return starterPhotoChecksums;
+}
+
+/**
+ * Owner 01.12.2026: «Я одобряю фотографии» — the processed versions of the starter photos go to the client
+ * catalog without pressing «Схвалити» on each (D-077), except STARTER_PHOTOS_KEEP_ORIGINAL. Each photo is
+ * approved once: the audit record is the marker, so a later «Відхилити» or a new processing by the owner is
+ * never undone. Photos still in processing are counted in `waiting` and approved when they are done; the
+ * worker asks again until nothing is waiting. `matched` = starter photos found (0 before the import).
+ */
+export async function approveStarterPhotos(now = new Date()) {
+  const byChecksum = await approvableStarterPhotos();
+  const photos = await getPrisma().productPhoto.findMany({
+    where: { product: { sku: { in: [...STARTER_SKUS] } }, originalAsset: { checksum: { in: [...byChecksum.keys()] } } },
+    select: { id: true, processingStatus: true, approvalStatus: true, processedAssetId: true, originalAsset: { select: { checksum: true } } },
+  });
+  const approved: string[] = [];
+  let waiting = 0;
+  for (const p of photos) {
+    if (p.processingStatus === "PENDING" || p.processingStatus === "PROCESSING") {
+      waiting++;
+      continue;
+    }
+    if (p.processingStatus !== "DONE" || p.approvalStatus !== "PENDING" || !p.processedAssetId) continue;
+    const starter = byChecksum.get(p.originalAsset.checksum ?? "")!;
+    const done = await withTransaction(async (tx) => {
+      // Row lock: the owner may press «Схвалити»/«Відхилити» or ask for a new processing at the same moment.
+      await tx.$queryRaw`SELECT id FROM "ProductPhoto" WHERE id = ${p.id}::uuid FOR UPDATE`;
+      const row = await tx.productPhoto.findUnique({ where: { id: p.id }, select: { processingStatus: true, approvalStatus: true, processedAssetId: true } });
+      if (row?.processingStatus !== "DONE" || row.approvalStatus !== "PENDING" || !row.processedAssetId) return false;
+      if (await tx.auditLog.findFirst({ where: { action: STARTER_PHOTO_APPROVE, entityType: "ProductPhoto", entityId: p.id }, select: { id: true } })) return false;
+      await tx.productPhoto.update({ where: { id: p.id }, data: { approvalStatus: "APPROVED", approvedAt: now, approvedById: null } });
+      await audit(tx, SYSTEM_ACTOR, STARTER_PHOTO_APPROVE, { type: "ProductPhoto", id: p.id }, {
+        sku: starter.sku, photo: starter.file, reason: "owner 01.12.2026: «Я одобряю фотографии»",
+      });
+      return true;
+    });
+    if (done) approved.push(starter.file);
+  }
+  return { approved, waiting, matched: photos.length };
+}
