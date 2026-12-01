@@ -78,8 +78,14 @@ export async function listStorefrontCollections(now = new Date()): Promise<Store
   );
   if (recommended.length) out.push({ key: "recommended", kind: "RECOMMENDED", name: null, emoji: "⭐", products: recommended });
 
-  const fresh = await newestProducts(PER_COLLECTION, new Date(now.getTime() - NEW_DAYS * DAY_MS));
-  if (fresh.length && fresh.length < total) out.push({ key: "new", kind: "NEW", name: null, emoji: "✨", products: fresh });
+  // Count every new costume, not only the PER_COLLECTION shown: with 27 new of 27 the carousel would hold 12
+  // and repeat the catalog below (owner 01.12.2026, D-076).
+  const since = new Date(now.getTime() - NEW_DAYS * DAY_MS);
+  const freshCount = await db.product.count({ where: { ...published, publishedAt: { gte: since } } });
+  if (freshCount > 0 && freshCount < total) {
+    const fresh = await newestProducts(PER_COLLECTION, since);
+    if (fresh.length) out.push({ key: "new", kind: "NEW", name: null, emoji: "✨", products: fresh });
+  }
 
   const counts = await db.bookingItem.groupBy({
     by: ["productId"],

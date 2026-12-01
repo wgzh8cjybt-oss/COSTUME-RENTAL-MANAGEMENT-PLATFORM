@@ -97,6 +97,15 @@ describe("catalog collections (D-073)", () => {
     expect((await db().product.findUniqueOrThrow({ where: { id: draft.product.id } })).publishedAt).toEqual(first);
   });
 
+  it("«✨ Новинки» stays hidden while every costume is new, also when there are more than the carousel holds (D-076)", async () => {
+    const owner = await makeOwner();
+    await configure(owner);
+    for (let i = 0; i < 13; i++) await publishedCostume(owner, { publishedAt: new Date() });
+    expect((await collections()).some((c) => c.kind === "NEW")).toBe(false); // 13 new of 13: the catalog already shows them
+    await publishedCostume(owner, { publishedAt: new Date("2026-09-01T10:00:00Z") });
+    expect((await collections()).find((c) => c.kind === "NEW")!.products).toHaveLength(12);
+  });
+
   it("the owner makes «🎄 Новий рік», fills and orders it; customers see only published costumes, hidden ones disappear", async () => {
     const owner = await makeOwner();
     await configure(owner);
