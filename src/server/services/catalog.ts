@@ -164,12 +164,22 @@ export const updateProductInput = z.object({
   patch: z.object(productFields).partial().extend({ status: z.enum(["DRAFT", "PUBLISHED", "ARCHIVED"]).optional() }),
 });
 
-/** Price changes apply to new bookings only: existing bookings keep their price snapshot. */
+/**
+ * Price changes apply to new bookings only: existing bookings keep their price snapshot.
+ * Publishing needs a day price and a deposit: a draft may still have none (D-071).
+ */
 export async function updateProduct(actor: Actor, raw: z.input<typeof updateProductInput>) {
   const input = parseInput(updateProductInput, raw);
   await authorize(actor, Permission.CATALOG_MANAGE, "product.update");
   try {
     return await withTransaction(async (tx) => {
+      if (input.patch.status === "PUBLISHED") {
+        const current = await tx.product.findUnique({ where: { id: input.productId }, select: { dayPrice: true, deposit: true } });
+        if (!current) throw new DomainError("NOT_FOUND", "Product not found");
+        if ((input.patch.dayPrice ?? current.dayPrice) === null || (input.patch.deposit ?? current.deposit) === null) {
+          throw new DomainError("VALIDATION", "Set the day price and the deposit before publishing", { reason: "price_required" });
+        }
+      }
       const product = await tx.product.update({ where: { id: input.productId }, data: input.patch });
       await audit(tx, actor, "product.update", { type: "Product", id: product.id }, input.patch as Prisma.InputJsonValue);
       return product;

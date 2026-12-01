@@ -14,7 +14,7 @@ import { confirmDialog, haptic } from "@/client/telegram";
 import type { MessageKey } from "@/i18n/dictionaries";
 import { IconBag, IconContacts, IconList, IconSettings, IconUsers } from "@/ui/icons";
 import { BrandBar } from "@/ui/brand";
-import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, InfoTip, Notice, Row, Section, Skeleton, TextArea, TextInput, cx, useBrandName } from "@/ui/kit";
+import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, InfoTip, Notice, Row, Section, Sheet, Skeleton, TextArea, TextInput, cx, useBrandName } from "@/ui/kit";
 import { Photo } from "@/ui/photo";
 import { BookingStatusBadge, DepositBadge, PaymentBadge } from "@/ui/status";
 import { HELP } from "./admin-help";
@@ -38,6 +38,9 @@ function errorMessage(e: ApiError | null | undefined, t: (k: MessageKey) => stri
   if (e.code === "FORBIDDEN") return "⛔ Недостатньо прав.";
   if (e.code === "NOT_CONFIGURED") return "Сервіс ще не налаштовано.";
   if (e.code === "CONFLICT") return "Такий SKU або розмір уже існує.";
+  if (e.code === "VALIDATION" && (e.details as { reason?: string } | null)?.reason === "price_required") {
+    return "Спершу вкажіть ціну за добу й заставу та натисніть «Зберегти».";
+  }
   if (e.code === "VALIDATION") return "Перевірте поля форми.";
   return t(`error.${e.code}` as MessageKey) ?? e.message;
 }
@@ -376,7 +379,9 @@ function SettingsBody() {
 // ───────────────────────────── Catalog ─────────────────────────────
 
 type ProductRow = {
-  id: string; sku: string; name: unknown; status: string; isInflatable: boolean; dayPrice: number; deposit: number; prepayment: number; salePrice: number | null;
+  id: string; sku: string; name: unknown; status: string; isInflatable: boolean;
+  /** Null in a draft whose price the owner has not set yet (D-071). */
+  dayPrice: number | null; deposit: number | null; prepayment: number; salePrice: number | null;
   sizes: string[]; units: number; unitsAvailable: number; coverUrl: string | null;
 };
 
@@ -398,6 +403,7 @@ function CatalogBody() {
   if (!me.can.catalog) return <EmptyState title="Немає доступу" text="Каталог доступний власнику." />;
   return (
     <div className="space-y-4">
+      <StarterCatalog onAdded={query.reload} />
       <Link href="/admin/catalog/new" className="block"><Button block>➕ Новий костюм</Button></Link>
       <Link href="/admin/categories" className="block"><Button block variant="secondary">🏷 Категорії</Button></Link>
       {query.error && <ErrorState onRetry={query.reload} />}
@@ -416,7 +422,8 @@ function CatalogBody() {
               <div className="min-w-0 flex-1">
                 <p className="truncate font-semibold">{pick(p.name, locale)}</p>
                 <p className="text-sm text-hint">
-                  {p.sku} · {formatMoney(p.dayPrice)} / доба · застава {formatMoney(p.deposit)}
+                  {p.sku} · {p.dayPrice === null ? <span className="text-warn">ціна не вказана</span> : `${formatMoney(p.dayPrice)} / доба`}
+                  {p.deposit !== null ? ` · застава ${formatMoney(p.deposit)}` : ""}
                   {p.prepayment > 0 ? ` · завдаток ${formatMoney(p.prepayment)}` : ""}
                   {p.salePrice !== null ? ` · продаж ${formatMoney(p.salePrice)}` : ""}
                 </p>
@@ -428,6 +435,108 @@ function CatalogBody() {
         ))}
       </ul>
     </div>
+  );
+}
+
+type StarterItem = { n: number; sku: string; name: string; inflatable: boolean; exists: boolean; similar: string | null; thumb: string | null };
+
+/**
+ * The owner's own costumes from the photos sent in the chat (D-071): one tap adds them as drafts with
+ * photos; prices, deposit, units and sizes are then filled in each costume. Hidden once all are added.
+ */
+function StarterCatalog({ onAdded }: { onAdded: () => void }) {
+  const { t } = useApp();
+  const query = useFetch<{ items: StarterItem[]; storage: boolean }>("/api/admin/catalog/starter");
+  const [open, setOpen] = useState(false);
+  const [picked, setPicked] = useState<Record<string, boolean> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+  const items = query.data?.items ?? [];
+  const left = items.filter((i) => !i.exists);
+  if (!query.data || (left.length === 0 && !msg)) return null;
+  // Ticked by default, except what looks like a costume the owner already made by hand.
+  const chosen = picked ?? Object.fromEntries(left.map((i) => [i.sku, !i.similar]));
+  const skus = left.filter((i) => chosen[i.sku]).map((i) => i.sku);
+  const add = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await api.post<{ created: Array<{ sku: string }>; skipped: string[] }>("/api/admin/catalog/starter", { skus });
+      haptic("success");
+      setOpen(false);
+      setPicked(null);
+      setMsg({ tone: "ok", text: `Додано чернеток: ${res.created.length}. Відкрийте кожну — ціна, застава, екземпляри — і «Опублікувати».` });
+      query.reload();
+      onAdded();
+    } catch (e) {
+      haptic("error");
+      setMsg({ tone: "danger", text: errorMessage(e as ApiError, t) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+      {left.length > 0 && (
+        <Card className="space-y-3 ring-1 ring-accent/40">
+          <div className="flex items-center gap-3">
+            <div className="flex shrink-0 -space-x-3">
+              {left.slice(0, 3).map((i) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={i.sku} src={i.thumb ?? undefined} alt="" className="h-12 w-9 rounded-xl border-2 border-section bg-white object-cover" />
+              ))}
+            </div>
+            <div className="min-w-0">
+              <p className="font-semibold">Ваші костюми з фото — {left.length}</p>
+              <p className="text-sm text-hint">З фото, які ви надсилали. Додамо чернетками — ціни й екземпляри вкажете ви.</p>
+            </div>
+          </div>
+          <Button block onClick={() => setOpen(true)}>Переглянути й додати</Button>
+        </Card>
+      )}
+      <Sheet
+        open={open}
+        title="Ваші костюми"
+        onClose={() => setOpen(false)}
+        footer={
+          <div className="space-y-2 pb-3">
+            {!query.data.storage && <Notice tone="warn">Сховище фото ще не налаштовано — додати не вийде.</Notice>}
+            <Button block loading={busy} disabled={skus.length === 0 || !query.data.storage} onClick={add}>
+              Додати чернетками: {skus.length}
+            </Button>
+          </div>
+        }
+      >
+        <p className="pb-3 text-sm text-hint">
+          Назви й артикули — за фото, змінити можна будь-коли. Фото пройде обробку (фон і світло), ви схвалите його в костюмі.
+          Клієнти побачать костюм лише після «Опублікувати».
+        </p>
+        <ul className="space-y-2">
+          {items.map((i) => (
+            <li key={i.sku}>
+              <label className={cx("flex items-center gap-3 rounded-2xl bg-section p-2", i.exists && "opacity-60")}>
+                <input
+                  type="checkbox"
+                  className="h-5 w-5 shrink-0 accent-[var(--brand)]"
+                  checked={!i.exists && Boolean(chosen[i.sku])}
+                  disabled={i.exists}
+                  onChange={(e) => setPicked({ ...chosen, [i.sku]: e.target.checked })}
+                />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={i.thumb ?? undefined} alt="" className="h-16 w-13 shrink-0 rounded-xl bg-white object-cover" />
+                <span className="min-w-0">
+                  <span className="block font-medium leading-snug">{i.name}</span>
+                  <span className="block text-xs text-hint">{i.sku}{i.inflatable ? " · надувний" : ""}</span>
+                  {i.exists && <span className="block text-xs text-ok">уже в каталозі</span>}
+                  {!i.exists && i.similar && <span className="block text-xs text-warn">схоже, вже є: {i.similar}</span>}
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </Sheet>
+    </>
   );
 }
 
@@ -445,9 +554,11 @@ const productSchema = z
     descriptionUk: z.string().optional(),
     careUk: z.string().optional(),
     color: z.string().optional(),
-    dayPrice: z.string().regex(/^\d+([.,]\d{1,2})?$/, "Ціна за добу, грн"),
+    /** Required except in a draft that has no price yet (D-071): such a draft can be saved without one. */
+    pricesRequired: z.boolean(),
+    dayPrice: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Ціна за добу, грн"),
     extraDayPrice: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Сума, грн").optional(),
-    deposit: z.string().regex(/^\d+([.,]\d{1,2})?$/, "Застава, грн"),
+    deposit: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Застава, грн"),
     prepayment: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Сума, грн").optional(),
     /** Price to buy one piece (D-066); empty = rent only. */
     salePrice: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Сума, грн").refine((v) => !v || Number(v.replace(",", ".")) > 0, "Більше 0 або порожньо").optional(),
@@ -460,6 +571,8 @@ const productSchema = z
     quantityRows: z.array(z.object({ quantity: z.string(), price: z.string() })),
   })
   .superRefine((v, ctx) => {
+    if (v.pricesRequired && !v.dayPrice.trim()) ctx.addIssue({ code: "custom", path: ["dayPrice"], message: "Ціна за добу, грн" });
+    if (v.pricesRequired && !v.deposit.trim()) ctx.addIssue({ code: "custom", path: ["deposit"], message: "Застава, грн" });
     const rows = filledRows(v.quantityRows);
     const bad = rows.some((r) => {
       const q = Number(r.quantity.trim());
@@ -475,7 +588,7 @@ type ProductForm = z.infer<typeof productSchema>;
 type ProductFull = {
   id: string; sku: string; slug: string; status: string; kind: "COSTUME" | "ACCESSORY"; isInflatable: boolean; name: { uk?: string };
   description: { uk?: string } | null; careInstructions: { uk?: string } | null; color: string | null; categoryId: string | null;
-  dayPrice: number; extraDayPrice: number | null; deposit: number; prepayment: number; salePrice: number | null; minDays: number | null; maxDays: number | null; purchaseCost: number | null; isRecommended: boolean;
+  dayPrice: number | null; extraDayPrice: number | null; deposit: number | null; prepayment: number; salePrice: number | null; minDays: number | null; maxDays: number | null; purchaseCost: number | null; isRecommended: boolean;
   quantityPrices: Array<{ quantity: number; dayPrice: number }>;
   variants: Array<{ id: string; sizeLabel: string; heightMinCm: number | null; heightMaxCm: number | null; isActive: boolean }>;
   kitComponents: Array<{ name: { uk?: string }; isRequired: boolean; quantity: number }>;
@@ -497,9 +610,9 @@ function toPayload(v: ProductForm) {
     description: v.descriptionUk?.trim() ? { uk: v.descriptionUk.trim() } : undefined,
     careInstructions: v.careUk?.trim() ? { uk: v.careUk.trim() } : undefined,
     color: v.color?.trim() || undefined,
-    dayPrice: toKopecks(v.dayPrice)!,
+    dayPrice: toKopecks(v.dayPrice),
     extraDayPrice: toKopecks(v.extraDayPrice),
-    deposit: toKopecks(v.deposit)!,
+    deposit: toKopecks(v.deposit),
     prepayment: toKopecks(v.prepayment) ?? 0,
     salePrice: toKopecks(v.salePrice) ?? null,
     quantityPrices: filledRows(v.quantityRows).map((r) => ({ quantity: Number(r.quantity), dayPrice: toKopecks(r.price)! })),
@@ -614,7 +727,7 @@ function NewProductBody() {
   const categories = useFetch<{ categories: Array<{ id: string; name: unknown }> }>(me?.can.catalog ? "/api/admin/categories" : null);
   const form = useForm<ProductForm>({
     resolver: zodResolver(productSchema),
-    defaultValues: { kind: "COSTUME", isInflatable: false, isRecommended: false, sizes: "Один розмір", quantityRows: [] },
+    defaultValues: { kind: "COSTUME", isInflatable: false, isRecommended: false, sizes: "Один розмір", quantityRows: [], pricesRequired: true, dayPrice: "", deposit: "" },
   });
   if (!me) return null;
   const submit = form.handleSubmit(async (v) => {
@@ -678,6 +791,8 @@ function ProductEditor({ product: p, categories, reload }: { product: ProductFul
   const form = useForm<ProductForm>({
     resolver: zodResolver(productSchema),
     defaultValues: {
+      // Once a price is set it stays required (an empty field would not clear it on the server).
+      pricesRequired: p.status === "PUBLISHED" || p.dayPrice !== null || p.deposit !== null,
       nameUk: p.name.uk ?? "", sku: p.sku, categoryId: p.categoryId ?? "", isInflatable: p.isInflatable, kind: p.kind,
       descriptionUk: p.description?.uk ?? "", careUk: p.careInstructions?.uk ?? "", color: p.color ?? "",
       dayPrice: uah(p.dayPrice), extraDayPrice: uah(p.extraDayPrice), deposit: uah(p.deposit), prepayment: p.prepayment ? uah(p.prepayment) : "",
@@ -694,7 +809,13 @@ function ProductEditor({ product: p, categories, reload }: { product: ProductFul
   });
   const setStatus = (status: string) => run(() => api.patch(`/api/admin/products/${p.id}`, { status }), `Статус: ${STATUS_LABEL[status]}`);
   const liveUnits = p.units.filter((u) => u.state !== "RETIRED" && u.state !== "SOLD").length;
+  const priced = p.dayPrice !== null && p.deposit !== null;
   const publish = async () => {
+    if (!priced) {
+      haptic("error");
+      setMsg({ tone: "danger", text: "Спершу вкажіть ціну за добу й заставу та натисніть «Зберегти»." });
+      return;
+    }
     if (liveUnits === 0 && !(await confirmDialog("Екземплярів ще немає: клієнти побачать костюм, але не зможуть його забронювати. Опублікувати все одно?"))) return;
     await setStatus("PUBLISHED");
   };
@@ -714,11 +835,11 @@ function ProductEditor({ product: p, categories, reload }: { product: ProductFul
             <Button variant="secondary" onClick={() => setStatus("DRAFT")}>Зняти з показу</Button>
           )}
         </div>
-        <Readiness product={p} liveUnits={liveUnits} />
+        <Readiness product={p} liveUnits={liveUnits} priced={priced} />
       </Card>
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
 
-      <form onSubmit={save} className="space-y-3" noValidate>
+      <form id="product-form" onSubmit={save} className="scroll-mt-4 space-y-3" noValidate>
         <ProductFields form={form} categories={categories} creating={false} />
         <Button type="submit" block loading={form.formState.isSubmitting}>Зберегти</Button>
       </form>
@@ -743,9 +864,11 @@ type Run = (fn: () => Promise<unknown>, ok: string) => Promise<void>;
  * What is still missing before customers can book the costume: steps in the order the owner does
  * them; a tap scrolls to the section. Units and photos are what new costumes most often lack.
  */
-function Readiness({ product: p, liveUnits }: { product: ProductFull; liveUnits: number }) {
+function Readiness({ product: p, liveUnits, priced }: { product: ProductFull; liveUnits: number; priced: boolean }) {
   const steps: Array<{ done: boolean; text: string; href?: string; hint?: string }> = [
-    { done: true, text: "Назва, артикул, ціна й застава" },
+    priced
+      ? { done: true, text: "Назва, артикул, ціна й застава" }
+      : { done: false, text: "Ціна за добу й застава", href: "#product-form", hint: "у формі нижче → «Зберегти»" },
     { done: p.variants.some((v) => v.isActive), text: "Розміри", href: "#sizes" },
     { done: liveUnits > 0, text: liveUnits > 0 ? `Екземпляри: ${liveUnits}` : "Екземпляри", href: "#units", hint: "без них не забронювати" },
     { done: p.photos.length > 0, text: p.photos.length > 0 ? `Фото: ${p.photos.length}` : "Фото", href: "#photos", hint: "клієнти бачать костюм на фото" },

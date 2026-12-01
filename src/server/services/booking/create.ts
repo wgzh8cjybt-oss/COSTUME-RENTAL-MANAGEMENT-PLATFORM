@@ -257,9 +257,10 @@ export async function suggestAlternatives(
     for (const s of siblings) {
       const available = await countAvailableUnits(db, { variantId: s.id, occ, isInflatable: line.variant.product.isInflatable });
       if (available >= u.requested) {
+        const price = resolveUnitPrice(line.variant.product, s, { dayPriceOverride: null, depositOverride: null });
         otherVariants.push({
           forVariantId: u.variantId, variantId: s.id, sizeLabel: s.sizeLabel, available,
-          dayPrice: s.dayPrice ?? line.variant.product.dayPrice, deposit: s.deposit ?? line.variant.product.deposit,
+          dayPrice: price.dayPrice, deposit: price.deposit,
         });
       }
     }
@@ -338,7 +339,9 @@ export async function planRental(
 
 /** UNAVAILABLE from a rental, with other sizes / dates / similar costumes to offer. */
 export async function withRentalAlternatives(db: Db, plan: RentalPlan, error: DomainError): Promise<DomainError> {
-  const details = error.details as { lines: UnavailableLine[] };
+  const details = error.details as { lines?: UnavailableLine[] };
+  // Not a shortage of units (e.g. a costume without a price yet, D-071): nothing to suggest.
+  if (!details?.lines) return error;
   const alternatives = await suggestAlternatives(db, plan.lines, details.lines, plan.period, plan.rules, plan.now);
   return new DomainError("UNAVAILABLE", error.message, { ...details, alternatives });
 }

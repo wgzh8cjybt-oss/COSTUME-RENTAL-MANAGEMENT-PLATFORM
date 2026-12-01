@@ -45,24 +45,27 @@ const processable = (mimeType: string) => mimeType !== "image/heic";
 export async function registerProductPhoto(actor: Actor, raw: z.input<typeof registerPhotoInput>, opts: { now?: Date } = {}) {
   const input = parseInput(registerPhotoInput, raw);
   await authorize(actor, Permission.CATALOG_MANAGE, "photo.register");
+  return withTransaction((tx) => registerPhotoInTx(tx, actor, input, opts));
+}
+
+/** The same inside a caller's transaction (e.g. a costume and its photo created together, D-071). */
+export async function registerPhotoInTx(tx: Tx, actor: Actor, input: z.output<typeof registerPhotoInput>, opts: { now?: Date } = {}) {
   const autoProcess = processable(input.asset.mimeType) && imageProcessingStatus().available;
-  return withTransaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "Product" WHERE id = ${input.productId}::uuid FOR UPDATE`;
-    const asset = await tx.mediaAsset.create({ data: { ...input.asset, kind: "ORIGINAL", createdById: actorId(actor) } });
-    const last = await tx.productPhoto.findFirst({ where: { productId: input.productId }, orderBy: { sortOrder: "desc" } });
-    const hasCover = await tx.productPhoto.count({ where: { productId: input.productId, isCover: true } });
-    const photo = await tx.productPhoto.create({
-      data: {
-        productId: input.productId, originalAssetId: asset.id, sortOrder: (last?.sortOrder ?? -1) + 1,
-        isCover: hasCover === 0, createdById: actorId(actor),
-        ...(autoProcess
-          ? { processingStatus: "PENDING" as const, processingOperations: STANDARD_OPERATIONS, nextAttemptAt: opts.now ?? new Date() }
-          : {}),
-      },
-    });
-    await audit(tx, actor, "photo.register", { type: "Product", id: input.productId }, { photoId: photo.id, autoProcess });
-    return photo;
+  await tx.$queryRaw`SELECT id FROM "Product" WHERE id = ${input.productId}::uuid FOR UPDATE`;
+  const asset = await tx.mediaAsset.create({ data: { ...input.asset, kind: "ORIGINAL", createdById: actorId(actor) } });
+  const last = await tx.productPhoto.findFirst({ where: { productId: input.productId }, orderBy: { sortOrder: "desc" } });
+  const hasCover = await tx.productPhoto.count({ where: { productId: input.productId, isCover: true } });
+  const photo = await tx.productPhoto.create({
+    data: {
+      productId: input.productId, originalAssetId: asset.id, sortOrder: (last?.sortOrder ?? -1) + 1,
+      isCover: hasCover === 0, createdById: actorId(actor),
+      ...(autoProcess
+        ? { processingStatus: "PENDING" as const, processingOperations: STANDARD_OPERATIONS, nextAttemptAt: opts.now ?? new Date() }
+        : {}),
+    },
   });
+  await audit(tx, actor, "photo.register", { type: "Product", id: input.productId }, { photoId: photo.id, autoProcess });
+  return photo;
 }
 
 /** Manual order of photos: `photoIds` in the desired order (must list all photos of the product). */

@@ -401,14 +401,17 @@ model Product {
   color             String?
   careInstructions  Json?
   /// Kopecks per rental day.
-  dayPrice          Int
+  /// Kopecks. Null only in a draft whose price the owner has not set yet (D-071); a published costume
+  /// always has it (CHECK "Product_priced_when_published").
+  dayPrice          Int?
   /// Optional price for each day after the first (kopecks). Null = dayPrice.
   extraDayPrice     Int?
   /// «Чим більше — тим вигідніше» (D-060): [{ quantity ≥ 2, dayPrice }] — total price per day (kopecks) for
   /// N of THIS costume in one booking; 1 piece = dayPrice. Different costumes are not summed. Owner-edited.
   quantityPrices    Json                    @default("[]")
   /// Kopecks per physical unit.
-  deposit           Int
+  /// Kopecks per piece. Null only in an unpriced draft (D-071), like dayPrice.
+  deposit           Int?
   /// «Завдаток» (prepayment) per piece, kopecks: paid when ordering, counted towards the order (D-063).
   /// Independent of dayPrice and deposit; 0 = no prepayment.
   prepayment        Int                     @default(0)

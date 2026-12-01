@@ -1,6 +1,7 @@
 import { diffDays, wallClockMinutes, type LocalDate } from "@/lib/dates";
 import { percentOf, type Kopecks } from "@/lib/money";
 import type { BusinessSettings, RentalDayMode } from "./settings";
+import { DomainError } from "@/server/errors";
 
 /** Rental period as entered by the customer. Pickup has exact times; Nova Poshta has dates only. */
 export type RentalPeriod =
@@ -89,18 +90,22 @@ export function quantityDayPrice(tiers: QuantityTier[], quantity: number, regula
 
 type PriceSource = { dayPrice: number | null; extraDayPrice?: number | null; deposit: number | null };
 
-/** Unit override → variant override → product price (D-020). */
+/**
+ * Unit override → variant override → product price (D-020). A draft whose price the owner has not set
+ * yet (D-071) cannot be priced, so it can never be booked; published costumes always have a price
+ * (database rule "Product_priced_when_published").
+ */
 export function resolveUnitPrice(
-  product: { dayPrice: number; extraDayPrice: number | null; deposit: number; prepayment?: number },
+  product: { id?: string; dayPrice: number | null; extraDayPrice: number | null; deposit: number | null; prepayment?: number },
   variant: PriceSource,
   unit: { dayPriceOverride: number | null; depositOverride: number | null },
 ): UnitPrice {
-  return {
-    dayPrice: unit.dayPriceOverride ?? variant.dayPrice ?? product.dayPrice,
-    extraDayPrice: variant.extraDayPrice ?? product.extraDayPrice,
-    deposit: unit.depositOverride ?? variant.deposit ?? product.deposit,
-    prepayment: product.prepayment ?? 0,
-  };
+  const dayPrice = unit.dayPriceOverride ?? variant.dayPrice ?? product.dayPrice;
+  const deposit = unit.depositOverride ?? variant.deposit ?? product.deposit;
+  if (dayPrice === null || deposit === null) {
+    throw new DomainError("UNAVAILABLE", "This costume has no price yet", { reason: "no_price", productId: product.id });
+  }
+  return { dayPrice, extraDayPrice: variant.extraDayPrice ?? product.extraDayPrice, deposit, prepayment: product.prepayment ?? 0 };
 }
 
 /** First day at dayPrice, each further day at extraDayPrice (or dayPrice when not set). */

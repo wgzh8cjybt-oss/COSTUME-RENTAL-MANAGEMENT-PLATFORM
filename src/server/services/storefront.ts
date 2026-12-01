@@ -78,6 +78,8 @@ export async function listProducts(raw: z.input<typeof productListQuery>) {
     take: 300,
   });
   return products
+    // Published costumes always have a price (database rule); the filter only makes it visible to the types.
+    .filter((p): p is typeof p & { dayPrice: number; deposit: number } => p.dayPrice !== null && p.deposit !== null)
     .map((p) => {
       const prices = p.variants.map((v) => v.dayPrice ?? p.dayPrice);
       const cover = p.photos[0];
