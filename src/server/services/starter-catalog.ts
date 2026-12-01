@@ -391,24 +391,33 @@ export const STARTER_PHOTOS_KEEP_ORIGINAL: ReadonlySet<string> = new Set([
 ]);
 
 const STARTER_PHOTO_APPROVE = "catalog.starter_photo_approve";
-let starterPhotoChecksums: Promise<Map<string, { sku: string; file: string }>> | null = null;
+type StarterFile = { sku: string; file: string };
+let starterPhotoIndex: Promise<{ byChecksum: Map<string, StarterFile>; bySize: Map<string, StarterFile> }> | null = null;
 
-/** sha256 of each starter file to approve → its costume and file (the files never change, so once per process). */
+/**
+ * The starter files to approve, by sha256 and by «costume + size in bytes»: the first batch went into the
+ * catalog before checksums were stored (5814939), so its originals are found by the costume and the exact
+ * file size instead (only photos the server added itself, never the owner's uploads). The files never
+ * change, so this is read once per process.
+ */
 function approvableStarterPhotos() {
-  starterPhotoChecksums ??= (async () => {
-    const map = new Map<string, { sku: string; file: string }>();
+  starterPhotoIndex ??= (async () => {
+    const byChecksum = new Map<string, StarterFile>();
+    const bySize = new Map<string, StarterFile>();
     for (const c of STARTER_COSTUMES) {
       for (const file of c.files) {
         if (STARTER_PHOTOS_KEEP_ORIGINAL.has(file)) continue;
-        map.set(createHash("sha256").update(await readFile(path.join(ASSETS, file))).digest("hex"), { sku: c.sku, file });
+        const bytes = await readFile(path.join(ASSETS, file));
+        byChecksum.set(createHash("sha256").update(bytes).digest("hex"), { sku: c.sku, file });
+        bySize.set(`${c.sku}:${bytes.byteLength}`, { sku: c.sku, file });
       }
     }
-    return map;
+    return { byChecksum, bySize };
   })().catch((error: unknown) => {
-    starterPhotoChecksums = null;
+    starterPhotoIndex = null;
     throw error;
   });
-  return starterPhotoChecksums;
+  return starterPhotoIndex;
 }
 
 /**
@@ -419,10 +428,24 @@ function approvableStarterPhotos() {
  * worker asks again until nothing is waiting. `matched` = starter photos found (0 before the import).
  */
 export async function approveStarterPhotos(now = new Date()) {
-  const byChecksum = await approvableStarterPhotos();
-  const photos = await getPrisma().productPhoto.findMany({
-    where: { product: { sku: { in: [...STARTER_SKUS] } }, originalAsset: { checksum: { in: [...byChecksum.keys()] } } },
-    select: { id: true, processingStatus: true, approvalStatus: true, processedAssetId: true, originalAsset: { select: { checksum: true } } },
+  const { byChecksum, bySize } = await approvableStarterPhotos();
+  const rows = await getPrisma().productPhoto.findMany({
+    where: {
+      product: { sku: { in: [...STARTER_SKUS] } },
+      OR: [
+        { originalAsset: { checksum: { in: [...byChecksum.keys()] } } },
+        { createdById: null, originalAsset: { checksum: null, createdById: null } },
+      ],
+    },
+    select: {
+      id: true, processingStatus: true, approvalStatus: true, processedAssetId: true,
+      product: { select: { sku: true } }, originalAsset: { select: { checksum: true, sizeBytes: true } },
+    },
+  });
+  const photos = rows.flatMap((p) => {
+    const a = p.originalAsset;
+    const starter = a.checksum ? byChecksum.get(a.checksum) : bySize.get(`${p.product.sku}:${a.sizeBytes}`);
+    return starter ? [{ ...p, starter }] : [];
   });
   const approved: string[] = [];
   let waiting = 0;
@@ -432,7 +455,7 @@ export async function approveStarterPhotos(now = new Date()) {
       continue;
     }
     if (p.processingStatus !== "DONE" || p.approvalStatus !== "PENDING" || !p.processedAssetId) continue;
-    const starter = byChecksum.get(p.originalAsset.checksum ?? "")!;
+    const { starter } = p;
     const done = await withTransaction(async (tx) => {
       // Row lock: the owner may press «Схвалити»/«Відхилити» or ask for a new processing at the same moment.
       await tx.$queryRaw`SELECT id FROM "ProductPhoto" WHERE id = ${p.id}::uuid FOR UPDATE`;

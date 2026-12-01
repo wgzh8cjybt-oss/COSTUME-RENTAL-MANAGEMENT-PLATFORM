@@ -4,6 +4,7 @@ import { setStorageOverride, type ObjectStorage, type StoredObject } from "@/ser
 import { processDuePhotos } from "@/server/jobs/photo-processor";
 import { getCustomerPhotos, requestPhotoProcessing, reviewProcessedPhoto } from "@/server/services/media";
 import { approveStarterPhotos, importStarterCatalog, STARTER_PHOTOS_KEEP_ORIGINAL } from "@/server/services/starter-catalog";
+import { SYSTEM_ACTOR } from "@/server/auth/actor";
 import { NOW, db, makeOwner, resetDb } from "./helpers";
 
 /**
@@ -40,6 +41,16 @@ async function photosOf(sku: string) {
     orderBy: { sortOrder: "asc" },
     include: { originalAsset: true },
   });
+}
+
+async function upload(productId: string, sizeBytes: number, createdById: string | null) {
+  const key = `products/x/${sizeBytes}-${createdById ?? "system"}.jpg`;
+  const asset = await db().mediaAsset.create({ data: { kind: "ORIGINAL", storageKey: key, mimeType: "image/jpeg", sizeBytes, createdById } });
+  await db().productPhoto.create({
+    data: { productId, originalAssetId: asset.id, sortOrder: 9, processingStatus: "PENDING", nextAttemptAt: NOW, createdById },
+  });
+  const { getStorage } = await import("@/server/integrations/storage");
+  await getStorage()!.put(key, new Uint8Array(sizeBytes), "image/jpeg");
 }
 
 describe("owner's approval of the starter photos (D-077)", () => {
@@ -100,5 +111,21 @@ describe("owner's approval of the starter photos (D-077)", () => {
     await processDuePhotos({ now: NOW, limit: 10 });
     expect(await approveStarterPhotos(NOW)).toEqual({ approved: ["inf-mouse-01-1.jpg"], waiting: 0, matched: 1 });
     expect((await photosOf("INF-MOUSE-01")).map((p) => p.approvalStatus)).toEqual(["APPROVED", "PENDING"]);
+  });
+
+  it("the first batch came before checksums were stored: found by costume and exact file size, never the owner's uploads", async () => {
+    const owner = await makeOwner();
+    await importStarterCatalog(SYSTEM_ACTOR, { skus: ["ADL-SHEIKH-01", "ADL-SANTA-01"] }, { now: NOW });
+    await db().mediaAsset.updateMany({ data: { checksum: null } }); // as the worker added them in 5814939
+    const [santa] = await photosOf("ADL-SANTA-01");
+    // The owner's own upload of exactly the same size, and one the server did not add: left for the panel.
+    await upload(santa!.productId, santa!.originalAsset.sizeBytes, owner.type === "STAFF" ? owner.staffId : null);
+    await processDuePhotos({ now: NOW, limit: 10 });
+
+    const r = await approveStarterPhotos(NOW);
+    expect(r.approved.sort()).toEqual(["costume-01.jpg", "costume-11.jpg"]);
+    expect(r).toMatchObject({ waiting: 0, matched: 2 });
+    expect((await photosOf("ADL-SHEIKH-01")).map((p) => p.approvalStatus)).toEqual(["APPROVED", "PENDING"]); // chain lost: original
+    expect((await photosOf("ADL-SANTA-01")).map((p) => p.approvalStatus)).toEqual(["APPROVED", "PENDING"]);
   });
 });
