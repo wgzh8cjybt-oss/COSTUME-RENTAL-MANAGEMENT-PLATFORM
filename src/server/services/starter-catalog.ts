@@ -60,22 +60,30 @@ export const STARTER_COSTUMES: readonly StarterCostume[] = [
 ];
 
 /**
- * Two collections made from the owner's photos (D-073): New Year costumes (it is December), and the party
- * of the owner's own poster («Готуєшся до дня народження чи корпоративу в стилі 90-х?»). Created once,
- * only if the owner has none with that address; the owner renames, refills or hides them freely.
+ * Collections made from the owner's photos (D-073). Batch 2: New Year costumes (it is December) and the
+ * 90s party of the owner's own poster; batch 3 (owner 01.12: «Новий рік, стиль 90-х, стиль домашніх
+ * тваринок, просто тваринки»): pets and the other animals, no costume in both. Created once, only if the
+ * owner has none with that address; the owner renames, refills or hides them freely.
  */
-export const STARTER_COLLECTIONS: ReadonlyArray<{ slug: string; name: string; emoji: string; skus: string[] }> = [
+export const STARTER_COLLECTIONS: ReadonlyArray<{ batch: 2 | 3; slug: string; name: string; emoji: string; skus: string[] }> = [
   {
-    slug: "novyi-rik", name: "Новий рік", emoji: "🎄",
+    batch: 2, slug: "novyi-rik", name: "Новий рік", emoji: "🎄",
     skus: ["ADL-SANTA-01", "ADL-DIDMOROZ-01", "ADL-DIDMOROZ-02", "ADL-SNOWMAIDEN-01", "ADL-GRINCH-01", "ADL-GRINCH-02", "ADL-ELF-01"],
   },
   {
-    slug: "vechirka-90-kh", name: "Вечірка в стилі 90-х", emoji: "🕺",
+    batch: 2, slug: "vechirka-90-kh", name: "Стиль 90-х", emoji: "🕺",
     skus: [
       "ADL-RETRO80-01", "ADL-RETRO80-02", "ADL-RETRO80-03", "ADL-RETRO80-04", "ADL-RETRO80-05", "ADL-RETRO80-06", "ADL-RETRO80-07",
       "ADL-RETRO80-08", "ADL-AEROBICS80-01", "ADL-BOMBER90-01",
     ],
   },
+  { batch: 3, slug: "domashni-tvarynky", name: "Домашні тваринки", emoji: "🐱", skus: ["INF-CAT-01", "INF-HAMSTER-01", "INF-MOUSE-01"] },
+  { batch: 3, slug: "tvarynky", name: "Тваринки", emoji: "🐾", skus: ["INF-RACCOON-01", "INF-FROG-01", "INF-POLARBEAR-01", "INF-KOALA-01", "INF-TREX-01"] },
+];
+
+/** Batch 3 renames the 90s collection to the owner's words — only while it still has the first name. */
+const STARTER_RENAMES: ReadonlyArray<{ slug: string; from: string; to: string }> = [
+  { slug: "vechirka-90-kh", from: "Вечірка в стилі 90-х", to: "Стиль 90-х" },
 ];
 
 const ASSETS = path.join(process.cwd(), "assets", "starter-catalog");
@@ -131,7 +139,7 @@ async function claimOnce(marker: string, data: Record<string, number>): Promise<
   });
 }
 
-const MARKERS: Record<1 | 2, string> = { 1: "catalog.starter_auto", 2: "catalog.starter_auto:2" };
+const MARKERS: Record<1 | 2 | 3, string> = { 1: "catalog.starter_auto", 2: "catalog.starter_auto:2", 3: "catalog.starter_auto:3" };
 
 /**
  * Owner 01.12.2026 («сделай мне это в бот-аппе»): the worker adds the owner's costumes by itself, so nobody
@@ -146,7 +154,7 @@ export async function autoImportStarterCatalog(opts: { storage?: ObjectStorage |
   if (!storage) return { ran: false as const, reason: "no_storage" as const };
   const result = { created: [] as Array<{ sku: string; productId: string }>, skipped: [] as string[], leftForOwner: [] as string[], photosAdded: 0, collections: [] as string[] };
   let ran = false;
-  for (const batch of [1, 2] as const) {
+  for (const batch of [1, 2, 3] as const) {
     if (!(await claimOnce(MARKERS[batch], { costumes: STARTER_COSTUMES.filter((c) => c.batch === batch).length }))) continue;
     ran = true;
     const status = (await starterStatus()).filter((s) => s.costume.batch === batch);
@@ -159,8 +167,9 @@ export async function autoImportStarterCatalog(opts: { storage?: ObjectStorage |
     }
     if (batch === 2) {
       result.photosAdded += await addMissingPhotos(storage, STARTER_COSTUMES.filter((c) => c.batch === 1 && c.files.length > 1), opts.now);
-      result.collections.push(...(await createStarterCollections()));
     }
+    if (batch !== 1) result.collections.push(...(await createStarterCollections(batch)));
+    if (batch === 3) await renameStarterCollections();
   }
   return ran ? { ran: true as const, ...result } : { ran: false as const, reason: "done_before" as const };
 }
@@ -252,11 +261,11 @@ async function addMissingPhotos(storage: ObjectStorage, costumes: StarterCostume
   return added;
 }
 
-/** The starter collections, filled with the starter costumes that are in the catalog (D-073). */
-async function createStarterCollections(): Promise<string[]> {
+/** The starter collections of a batch, filled with the starter costumes that are in the catalog (D-073). */
+async function createStarterCollections(batch: 2 | 3): Promise<string[]> {
   const db = getPrisma();
   const made: string[] = [];
-  for (const s of STARTER_COLLECTIONS) {
+  for (const s of STARTER_COLLECTIONS.filter((c) => c.batch === batch)) {
     if (await db.collection.findUnique({ where: { slug: s.slug }, select: { id: true } })) continue;
     const products = await db.product.findMany({ where: { sku: { in: s.skus } }, select: { id: true, sku: true } });
     const ordered = s.skus.map((sku) => products.find((p) => p.sku === sku)).filter((p): p is { id: string; sku: string } => Boolean(p));
@@ -273,4 +282,17 @@ async function createStarterCollections(): Promise<string[]> {
     made.push(s.slug);
   }
   return made;
+}
+
+async function renameStarterCollections() {
+  const db = getPrisma();
+  for (const r of STARTER_RENAMES) {
+    const c = await db.collection.findUnique({ where: { slug: r.slug } });
+    // Renamed by the owner already (or never made): leave it as it is.
+    if (!c || (c.name as { uk?: string } | null)?.uk !== r.from) continue;
+    await withTransaction(async (tx) => {
+      await tx.collection.update({ where: { id: c.id }, data: { name: { ...(c.name as object), uk: r.to } } });
+      await audit(tx, SYSTEM_ACTOR, "collection.update", { type: "Collection", id: c.id }, { name: r.to, starter: true });
+    });
+  }
 }

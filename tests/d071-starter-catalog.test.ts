@@ -151,19 +151,27 @@ describe("starter catalog from the owner's photos (D-071)", () => {
     await createProduct(owner, { sku: "GRINCH-7", slug: "grinch-7", name: { uk: "Грінч" }, dayPrice: 70_000, deposit: 150_000, variants: [{ sizeLabel: "M" }] });
     const first = await autoImportStarterCatalog();
     // Both starter Grinches look like the owner's own «Грінч»: left for the owner to decide.
-    expect(first).toMatchObject({ ran: true, leftForOwner: ["ADL-GRINCH-01", "ADL-GRINCH-02"], photosAdded: 0, collections: ["novyi-rik", "vechirka-90-kh"] });
+    expect(first).toMatchObject({
+      ran: true, leftForOwner: ["ADL-GRINCH-01", "ADL-GRINCH-02"], photosAdded: 0,
+      collections: ["novyi-rik", "vechirka-90-kh", "domashni-tvarynky", "tvarynky"],
+    });
     expect(first.ran && first.created).toHaveLength(25);
     expect(await db().product.count({ where: { status: "DRAFT", dayPrice: null } })).toBe(25);
     expect(await db().productPhoto.count()).toBe(29); // some costumes have 2 photos
     expect(storage.objects.size).toBe(29);
     const collections = await db().collection.findMany({ orderBy: { sortOrder: "asc" }, include: { products: { include: { product: { select: { sku: true } } }, orderBy: { sortOrder: "asc" } } } });
-    expect(collections.map((c) => [c.emoji, (c.name as { uk: string }).uk, c.products.length])).toEqual([["🎄", "Новий рік", 5], ["🕺", "Вечірка в стилі 90-х", 10]]);
+    expect(collections.map((c) => [c.emoji, (c.name as { uk: string }).uk, c.products.length])).toEqual([
+      ["🎄", "Новий рік", 5], ["🕺", "Стиль 90-х", 10], ["🐱", "Домашні тваринки", 3], ["🐾", "Тваринки", 5],
+    ]);
+    // Pets and the other animals never share a costume (owner: «отдельно»).
+    const [pets, animals] = [collections[2]!, collections[3]!].map((c) => c.products.map((p) => p.product.sku));
+    expect(pets!.filter((sku) => animals!.includes(sku))).toEqual([]);
     expect(collections[0]!.products.map((p) => p.product.sku)).toEqual(["ADL-SANTA-01", "ADL-DIDMOROZ-01", "ADL-DIDMOROZ-02", "ADL-SNOWMAIDEN-01", "ADL-ELF-01"]);
 
     // Once per database: a restart, or a costume the owner later archives or renames, never brings anything back.
     expect(await autoImportStarterCatalog()).toEqual({ ran: false, reason: "done_before" });
     expect(await db().product.count()).toBe(26);
-    expect(await db().collection.count()).toBe(2);
+    expect(await db().collection.count()).toBe(4);
     const items = ((await (await starter.GET(req("/x", OWNER_ID))).json()) as { items: Item[] }).items;
     expect(items.filter((i) => !i.exists).map((i) => i.sku)).toEqual(["ADL-GRINCH-01", "ADL-GRINCH-02"]);
     expect(items.find((i) => i.sku === "ADL-GRINCH-01")!.similar).toBe("Грінч (GRINCH-7)");
@@ -180,7 +188,7 @@ describe("starter catalog from the owner's photos (D-071)", () => {
     await db().auditLog.create({ data: { actorType: "SYSTEM", action: "catalog.starter_auto", data: {} } });
 
     const res = await autoImportStarterCatalog();
-    expect(res).toMatchObject({ ran: true, photosAdded: 3, leftForOwner: [], collections: ["novyi-rik", "vechirka-90-kh"] });
+    expect(res).toMatchObject({ ran: true, photosAdded: 3, leftForOwner: [], collections: ["novyi-rik", "vechirka-90-kh", "domashni-tvarynky", "tvarynky"] });
     expect(res.ran && res.created.map((c) => c.sku)).toEqual(STARTER_COSTUMES.filter((c) => c.batch === 2).map((c) => c.sku));
     const grinch = await db().product.findUniqueOrThrow({ where: { sku: "ADL-GRINCH-01" }, include: { photos: { orderBy: { sortOrder: "asc" } } } });
     expect(grinch.photos.map((p) => p.isCover)).toEqual([true, false, false]); // the cover stays the cover
@@ -190,6 +198,22 @@ describe("starter catalog from the owner's photos (D-071)", () => {
     const photos = await db().productPhoto.count();
     expect(await autoImportStarterCatalog()).toEqual({ ran: false, reason: "done_before" });
     expect(await db().productPhoto.count()).toBe(photos);
+  });
+
+  it("production after batch 2: batch 3 adds «Домашні тваринки» and «Тваринки» and renames the 90s collection unless the owner already did", async () => {
+    const owner = await makeOwner();
+    await importStarterCatalog(owner, { skus: ["INF-CAT-01", "INF-FROG-01", "INF-TREX-01"] });
+    for (const action of ["catalog.starter_auto", "catalog.starter_auto:2"]) await db().auditLog.create({ data: { actorType: "SYSTEM", action, data: {} } });
+    await db().collection.create({ data: { slug: "vechirka-90-kh", name: { uk: "Вечірка в стилі 90-х" }, emoji: "🕺", sortOrder: 0 } });
+    await db().collection.create({ data: { slug: "novyi-rik", name: { uk: "Новорічні" }, emoji: "🎄", sortOrder: 1 } }); // renamed by the owner
+
+    const res = await autoImportStarterCatalog();
+    expect(res).toMatchObject({ ran: true, created: [], collections: ["domashni-tvarynky", "tvarynky"] });
+    const names = await db().collection.findMany({ orderBy: { sortOrder: "asc" }, include: { products: { include: { product: { select: { sku: true } } } } } });
+    expect(names.map((c) => [(c.name as { uk: string }).uk, c.products.map((p) => p.product.sku)])).toEqual([
+      ["Стиль 90-х", []], ["Новорічні", []], ["Домашні тваринки", ["INF-CAT-01"]], ["Тваринки", ["INF-FROG-01", "INF-TREX-01"]],
+    ]);
+    expect(await autoImportStarterCatalog()).toEqual({ ran: false, reason: "done_before" });
   });
 
   it("the shipped list matches the photos in the app: every costume has its JPEG photo and a thumbnail", async () => {

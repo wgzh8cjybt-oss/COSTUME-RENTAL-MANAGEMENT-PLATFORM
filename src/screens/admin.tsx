@@ -456,7 +456,11 @@ function StarterCatalog({ onAdded }: { onAdded: () => void }) {
   const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
   const items = query.data?.items ?? [];
   const left = items.filter((i) => !i.exists);
-  if (!query.data || (left.length === 0 && !msg)) return null;
+  if (!query.data) return null;
+  if (left.length === 0 && !msg) {
+    // All of the owner's costumes are in: a one-line check instead of the card (owner: «перепроверь»).
+    return <p className="px-1 text-sm text-hint">✓ Ваші костюми з фото: усі {items.length} у каталозі ({items.reduce((n, i) => n + i.photos, 0)} фото).</p>;
+  }
   // Ticked by default, except what looks like a costume the owner already made by hand.
   const chosen = picked ?? Object.fromEntries(left.map((i) => [i.sku, !i.similar]));
   const skus = left.filter((i) => chosen[i.sku]).map((i) => i.sku);
@@ -491,7 +495,7 @@ function StarterCatalog({ onAdded }: { onAdded: () => void }) {
               ))}
             </div>
             <div className="min-w-0">
-              <p className="font-semibold">Ваші костюми з фото — {left.length}</p>
+              <p className="font-semibold">Ваші костюми з фото — ще {left.length} з {items.length}</p>
               <p className="text-sm text-hint">З фото, які ви надсилали. Додамо чернетками — ціни й екземпляри вкажете ви.</p>
             </div>
           </div>
