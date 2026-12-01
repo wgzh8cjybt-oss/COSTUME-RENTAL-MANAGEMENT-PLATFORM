@@ -5,7 +5,9 @@ import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
 import { json, readJson, route } from "@/server/http";
 import { getStorage } from "@/server/integrations/storage";
-import { registerProductPhoto, reorderPhotos, requestPhotoProcessing, reviewProcessedPhoto, setCoverPhoto, STANDARD_PROCESSING } from "@/server/services/media";
+import {
+  registerProductPhoto, reorderPhotos, requestPhotoProcessing, reviewProcessedPhoto, setCoverPhoto, setPhotoVisibility, STANDARD_PROCESSING,
+} from "@/server/services/media";
 import { parseInput } from "@/server/validation";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +22,8 @@ const action = z.discriminatedUnion("action", [
   // The name used by panels opened before the enhancement was added: the same processing.
   z.object({ action: z.literal("removeBackground"), photoId: z.uuid() }),
   z.object({ action: z.literal("review"), photoId: z.uuid(), decision: z.enum(["APPROVED", "REJECTED"]) }),
+  /** Shown to customers or kept in the panel only (D-080). */
+  z.object({ action: z.literal("visible"), photoId: z.uuid(), visible: z.boolean() }),
 ]);
 
 /**
@@ -53,6 +57,7 @@ export const POST = route(async (request: Request, ctx: { params: Promise<{ id: 
   else if (input.action === "process" || input.action === "removeBackground") {
     await requestPhotoProcessing(actor, { photoId: input.photoId, operations: [...STANDARD_PROCESSING] });
   }
+  else if (input.action === "visible") await setPhotoVisibility(actor, { photoId: input.photoId, visible: input.visible });
   else await reviewProcessedPhoto(actor, { photoId: input.photoId, decision: input.decision });
   return json({ ok: true });
 });

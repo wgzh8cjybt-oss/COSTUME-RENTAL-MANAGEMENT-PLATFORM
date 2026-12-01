@@ -29,6 +29,15 @@ export function Gallery({ photos, alt }: { photos: Array<{ id: string; url: stri
       </div>
     );
   }
+  // One photo: full width, nothing to scroll (owner 01.12.2026, D-080); more photos come later.
+  if (photos.length === 1) {
+    return (
+      <div>
+        <Photo url={photos[0]!.url} alt={alt} className="aspect-[4/5] w-full rounded-3xl" />
+        <p className="mt-2 text-center text-xs text-hint">{t("costume.noMorePhotos")}</p>
+      </div>
+    );
+  }
   return (
     <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-2 overflow-x-auto px-4">
       {photos.map((p) => (

@@ -5,7 +5,7 @@ import { adminBotApi, clientBotApi } from "@/server/integrations/telegram/bot-ap
 import { sendAdminNotifications, sendClientNotifications } from "./notification-sender";
 import { processDuePhotos } from "./photo-processor";
 import { trackActiveWaybills } from "@/server/services/nova-poshta";
-import { applyOwnerPriceSheets, approveStarterPhotos, autoImportStarterCatalog, publishStarterAtZero } from "@/server/services/starter-catalog";
+import { applyOwnerPriceSheets, approveStarterPhotos, autoImportStarterCatalog, hideStarterExtraPhotos, publishStarterAtZero } from "@/server/services/starter-catalog";
 import { claimJobs, completeJob, failJob, jobHandlers } from "./queue";
 import "./handlers"; // registers job handlers (stage 6C: delete group greetings)
 
@@ -103,6 +103,9 @@ export async function runWorkerLoop(shouldStop: () => boolean = () => false): Pr
     // Owner: «Показать с ценой 0 грн» — the costumes go to the client catalog at 0 UAH, once (D-075).
     .then(() => publishStarterAtZero())
     .then((r) => r.published.length > 0 && log({ starterPublished: r.published.length }))
+    // One photo per costume for now, more photos later (D-080).
+    .then(() => hideStarterExtraPhotos())
+    .then((r) => r.hidden > 0 && log({ starterExtraPhotosHidden: r.hidden }))
     .catch((error: unknown) => console.error(JSON.stringify({ worker: "starter-catalog", error: error instanceof Error ? error.message : String(error) })));
   for (let tick = 0; !shouldStop(); tick++) {
     try {

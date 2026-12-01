@@ -91,7 +91,28 @@ export async function setCoverPhoto(actor: Actor, raw: { photoId: string }) {
     const photo = await tx.productPhoto.findUnique({ where: { id: photoId } });
     if (!photo) throw new DomainError("NOT_FOUND", "Photo not found");
     await tx.productPhoto.updateMany({ where: { productId: photo.productId, isCover: true }, data: { isCover: false } });
-    await tx.productPhoto.update({ where: { id: photoId }, data: { isCover: true } });
+    // The cover is always shown to customers (D-080).
+    await tx.productPhoto.update({ where: { id: photoId }, data: { isCover: true, isVisible: true } });
+  });
+}
+
+export const photoVisibilityInput = z.object({ photoId: z.uuid(), visible: z.boolean() });
+
+/**
+ * Shows or hides a photo for customers (D-080, owner 01.12.2026: one photo now, more later); it stays in the
+ * panel either way. The cover is always shown: another cover is chosen first.
+ */
+export async function setPhotoVisibility(actor: Actor, raw: z.input<typeof photoVisibilityInput>) {
+  const input = parseInput(photoVisibilityInput, raw);
+  await authorize(actor, Permission.CATALOG_MANAGE, "photo.visibility");
+  return withTransaction(async (tx) => {
+    const photo = await tx.productPhoto.findUnique({ where: { id: input.photoId } });
+    if (!photo) throw new DomainError("NOT_FOUND", "Photo not found");
+    if (photo.isCover && !input.visible) throw new DomainError("CONFLICT", "The cover is always shown: choose another cover first");
+    if (photo.isVisible === input.visible) return { changed: false };
+    await tx.productPhoto.update({ where: { id: photo.id }, data: { isVisible: input.visible } });
+    await audit(tx, actor, "photo.visibility", { type: "Product", id: photo.productId }, { photoId: photo.id, visible: input.visible });
+    return { changed: true };
   });
 }
 

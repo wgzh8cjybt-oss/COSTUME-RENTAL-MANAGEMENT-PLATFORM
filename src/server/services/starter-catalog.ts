@@ -472,3 +472,28 @@ export async function approveStarterPhotos(now = new Date()) {
   }
   return { approved, waiting, matched: photos.length };
 }
+
+/**
+ * Owner 01.12.2026: «людям не нужно листать… фото дополнительные мы потом будем добавлять» (D-080) — every
+ * starter costume shows its one cover photo; the other photos the server added are hidden from customers
+ * once (they stay in the panel, «показати» brings one back). Photos the owner adds later are not touched.
+ */
+export async function hideStarterExtraPhotos() {
+  const db = getPrisma();
+  const skus = [...STARTER_SKUS];
+  if ((await db.product.count({ where: { sku: { in: skus } } })) === 0) return { hidden: 0 };
+  if (!(await claimOnce("catalog.starter_extra_hidden", { costumes: skus.length }))) return { hidden: 0 };
+  const extra = await db.productPhoto.findMany({
+    where: { product: { sku: { in: skus } }, isCover: false, isVisible: true, createdById: null },
+    select: { id: true, productId: true },
+  });
+  for (const photo of extra) {
+    await withTransaction(async (tx) => {
+      await tx.productPhoto.update({ where: { id: photo.id }, data: { isVisible: false } });
+      await audit(tx, SYSTEM_ACTOR, "photo.visibility", { type: "Product", id: photo.productId }, {
+        photoId: photo.id, visible: false, reason: "owner 01.12.2026: одно фото, дополнительные — потом",
+      });
+    });
+  }
+  return { hidden: extra.length };
+}

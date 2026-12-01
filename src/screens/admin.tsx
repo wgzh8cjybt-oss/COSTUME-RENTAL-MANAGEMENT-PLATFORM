@@ -685,7 +685,7 @@ type ProductFull = {
   kitComponents: Array<{ name: { uk?: string }; isRequired: boolean; quantity: number }>;
   units: Array<{ id: string; inventoryNumber: string; state: string; techStatus: string; variant: { sizeLabel: string } }>;
   photos: Array<{
-    id: string; isCover: boolean; url: string | null; processedUrl: string | null; processingStatus: string; approvalStatus: string;
+    id: string; isCover: boolean; isVisible: boolean; url: string | null; processedUrl: string | null; processingStatus: string; approvalStatus: string;
     processingError: string | null; heic: boolean;
   }>;
   photoProcessing: { available: boolean; reason: "disabled" | "no-model" | "low-memory" | null; memoryGb: number | null };
@@ -1183,8 +1183,9 @@ function PhotosSection({ product: p, run, reload }: { product: ProductFull; run:
                   onClick={() => setFlipped((f) => ({ ...f, [ph.id]: !f[ph.id] }))}
                   aria-label={done ? "Порівняти до і після" : undefined}
                 >
-                  <Photo url={after ? ph.processedUrl : ph.url} alt="" className={cx("aspect-[3/4] w-full rounded-2xl", after && "checker")} />
+                  <Photo url={after ? ph.processedUrl : ph.url} alt="" className={cx("aspect-[3/4] w-full rounded-2xl", after && "checker", !ph.isVisible && "opacity-45")} />
                   {ph.isCover && <span className="absolute left-1 top-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold text-white">обкладинка</span>}
+                  {!ph.isVisible && <span className="absolute left-1 top-1 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-bold text-white">🙈 клієнти не бачать</span>}
                   {done && (
                     <span className="absolute bottom-1 right-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white">
                       {after ? "після" : "до"} ⇄
@@ -1201,6 +1202,15 @@ function PhotosSection({ product: p, run, reload }: { product: ProductFull; run:
                   {!ph.isCover && (
                     <button type="button" className="text-xs text-accent" onClick={() => post({ action: "cover", photoId: ph.id }, "Обкладинку змінено")}>
                       обкладинка
+                    </button>
+                  )}
+                  {!ph.isCover && (
+                    <button
+                      type="button"
+                      className="text-xs text-accent"
+                      onClick={() => post({ action: "visible", photoId: ph.id, visible: !ph.isVisible }, ph.isVisible ? "Фото сховано від клієнтів" : "Клієнти бачать це фото")}
+                    >
+                      {ph.isVisible ? "сховати" : "показати"}
                     </button>
                   )}
                   <button type="button" className="px-2 text-accent disabled:opacity-30" disabled={i === p.photos.length - 1} onClick={() => move(i, 1)}>▶</button>

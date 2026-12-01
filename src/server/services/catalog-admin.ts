@@ -54,7 +54,7 @@ export async function getProductForAdmin(actor: Actor, productId: string) {
     quantityPrices: parseQuantityTiers(p.quantityPrices),
     photoProcessing: imageProcessingStatus(),
     photos: p.photos.map((ph) => ({
-      id: ph.id, isCover: ph.isCover, sortOrder: ph.sortOrder, processingStatus: ph.processingStatus, approvalStatus: ph.approvalStatus,
+      id: ph.id, isCover: ph.isCover, isVisible: ph.isVisible, sortOrder: ph.sortOrder, processingStatus: ph.processingStatus, approvalStatus: ph.approvalStatus,
       processingError: ph.processingError, heic: ph.originalAsset.mimeType === "image/heic",
       url: mediaUrl(ph.originalAsset.storageKey),
       processedUrl: ph.processedAsset ? mediaUrl(ph.processedAsset.storageKey) : null,
