@@ -21,6 +21,7 @@ const STATUS: Record<DomainErrorCode, number> = {
   RATE_LIMITED: 429,
   SETTINGS_INCOMPLETE: 503,
   NOT_CONFIGURED: 503,
+  NP_ERROR: 502,
 };
 
 export function errorResponse(error: unknown): Response {

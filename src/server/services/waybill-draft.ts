@@ -46,7 +46,51 @@ export type WaybillDraft = {
   /** Fields typed in the TTN card instead of taken from the order and the settings (D-074). */
   edited: { description: boolean; declaredValue: boolean; payer: boolean; sendDate: boolean };
   api: NovaPoshtaApiStatus;
+  /**
+   * Cash on delivery (D-078): kopecks typed in the TTN card (null = none), the way it is collected (the
+   * owner's setting; null = not chosen, so it does not go into the waybill) and what the customer still owes.
+   */
+  cod: { amount: number | null; method: "MONEY_TRANSFER" | "PAYMENT_CONTROL" | null; suggested: number };
+  /** What creating through the API still lacks (D-078): the city / branch from the Nova Poshta list, a full name. */
+  apiMissing: Array<"recipient.cityRef" | "recipient.warehouseRef" | "recipient.fullName">;
+  /** The recipient city / branch references picked from the Nova Poshta list (null = typed by hand). */
+  refs: { city: string | null; warehouse: string | null };
+  /** This order's waybills with what Nova Poshta says about them (D-078). */
+  docs: { outbound: WaybillDoc | null; return: WaybillDoc | null };
 };
+
+export type WaybillDoc = {
+  id: string;
+  number: string;
+  source: "MANUAL" | "API";
+  /** Nova Poshta status code and text, as the tracking last said. */
+  tracking: { code: string | null; status: string; at: string | null } | null;
+  /** Delivery cost Nova Poshta calculated (kopecks) and the expected delivery date. */
+  costOnSite: number | null;
+  estimatedDeliveryDate: LocalDate | null;
+  /** Made through the API and not handed in yet: can be cancelled here. */
+  canCancel: boolean;
+};
+
+type DraftWaybill = {
+  direction: string; number: string; id?: string; source?: "MANUAL" | "API"; ref?: string | null;
+  trackingStatus?: string | null; trackingCode?: string | null; trackedAt?: Date | null;
+  costOnSite?: number | null; estimatedDeliveryDate?: Date | null;
+};
+
+/** What a waybill draft needs from an order (D-069/D-074/D-078): the same select everywhere. */
+export const WAYBILL_DRAFT_SELECT = {
+  id: true, number: true, kind: true, status: true, customerId: true, contactName: true, contactPhone: true, startDate: true, endDate: true,
+  depositAmount: true, saleAmount: true,
+  items: {
+    where: { isActive: true },
+    select: {
+      quantity: true, product: { select: { name: true } }, variant: { select: { sizeLabel: true } },
+      units: { where: { isActive: true }, select: { unit: { select: { inventoryNumber: true } } } },
+    },
+  },
+  delivery: { include: { waybills: { where: { isActive: true } } } },
+} as const;
 
 type DraftBooking = {
   kind: "RENTAL" | "SALE";
@@ -66,7 +110,8 @@ type DraftBooking = {
     recipientName: string | null; recipientPhone: string | null; city: string | null; warehouse: string | null;
     parcelWeightG?: number | null; parcelSeats?: number | null;
     waybillDescription?: string | null; waybillDeclaredValue?: number | null; waybillPayer?: "RECIPIENT" | "SENDER" | null; waybillSendDate?: Date | null;
-    waybills: Array<{ direction: string; number: string }>;
+    codAmount?: number | null; cityRef?: string | null; warehouseRef?: string | null;
+    waybills: DraftWaybill[];
   } | null;
 };
 
@@ -145,6 +190,21 @@ export function buildWaybillDraft(
     },
     missing: [],
     api,
+    cod: {
+      amount: d?.codAmount ?? null,
+      method: np.codMethod ?? null,
+      suggested: Math.max(0, balances.charged - balances.netPaid) + (sale ? 0 : Math.max(0, b.depositAmount - balances.depositReceived)),
+    },
+    apiMissing: [
+      ...(d?.cityRef ? [] : (["recipient.cityRef"] as const)),
+      ...(d?.warehouseRef ? [] : (["recipient.warehouseRef"] as const)),
+      ...(recipient.name && splitFullName(recipient.name) ? [] : (["recipient.fullName"] as const)),
+    ],
+    refs: { city: d?.cityRef ?? null, warehouse: d?.warehouseRef ?? null },
+    docs: {
+      outbound: waybillDoc(d?.waybills.find((w) => w.direction === "OUTBOUND")),
+      return: waybillDoc(d?.waybills.find((w) => w.direction === "RETURN")),
+    },
   };
   const missing: WaybillField[] = [];
   for (const [who, party] of [["sender", sender], ["recipient", recipient]] as const) {
@@ -157,4 +217,29 @@ export function buildWaybillDraft(
   if (draft.parcel.seats === null) missing.push("parcel.seats");
   draft.missing = missing;
   return draft;
+}
+
+/** «Прізвище Ім'я [По батькові]» → the parts Nova Poshta asks for (D-078); null when there are fewer than two words. */
+export function splitFullName(full: string): { lastName: string; firstName: string; middleName: string } | null {
+  const parts = full.trim().split(/\s+/).filter(Boolean);
+  if (parts.length < 2) return null;
+  return { lastName: parts[0]!, firstName: parts[1]!, middleName: parts.slice(2).join(" ") };
+}
+
+/** Nova Poshta status codes after which a waybill is in their hands and cannot be cancelled here. */
+const CREATED_ONLY = new Set(["1"]);
+
+function waybillDoc(w: DraftWaybill | undefined): WaybillDoc | null {
+  if (!w) return null;
+  const source = w.source ?? "MANUAL";
+  const code = w.trackingCode ?? null;
+  return {
+    id: w.id ?? "",
+    number: w.number,
+    source,
+    tracking: w.trackingStatus || code ? { code, status: w.trackingStatus ?? "", at: w.trackedAt ? w.trackedAt.toISOString() : null } : null,
+    costOnSite: w.costOnSite ?? null,
+    estimatedDeliveryDate: w.estimatedDeliveryDate ? localDate(w.estimatedDeliveryDate) : null,
+    canCancel: source === "API" && Boolean(w.ref) && (code === null || CREATED_ONLY.has(code)),
+  };
 }

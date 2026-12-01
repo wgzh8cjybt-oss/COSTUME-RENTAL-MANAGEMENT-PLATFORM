@@ -71,9 +71,9 @@ describe("Nova Poshta waybill draft (D-069)", () => {
     expect(filled.payer).toBe("RECIPIENT");
     expect(filled.waybills.outbound).toBe("20450000000001");
 
-    // A key in the environment is reported honestly: the API is not connected yet.
+    // A key in the environment is reported honestly: not checked yet, so nothing is created through it (D-078).
     process.env.NOVA_POSHTA_API_KEY = "test-key-not-real";
-    expect((await getPanelBooking(staff, bookingId)).waybillDraft!.api).toBe("KEY_SET_NOT_CONNECTED");
+    expect((await getPanelBooking(staff, bookingId)).waybillDraft!.api).toBe("NOT_CHECKED");
   });
 
   it("purchase: the price is the declared value, nothing comes back; pickup and finished orders have no draft", async () => {
@@ -120,7 +120,11 @@ describe("Nova Poshta waybill draft (D-069)", () => {
         items: [{ quantity: 1, product: { name: { uk: "Ельза" } }, variant: { sizeLabel: "S" }, units: [] }],
         delivery: { recipientName: "Олена", recipientPhone: "+380671234567", city: "Київ", warehouse: null, parcelWeightG: null, parcelSeats: null, waybills: [] },
       },
-      { enabled: true, outboundTransitDays: null, returnTransitDays: null, senderName: null, senderPhone: null, senderCity: null, senderWarehouse: null, payer: null },
+      {
+        enabled: true, outboundTransitDays: null, returnTransitDays: null, senderName: null, senderPhone: null, senderCity: null, senderWarehouse: null, payer: null,
+        codMethod: null, senderCounterpartyRef: null, senderContactRef: null, senderCityRef: null, senderWarehouseRef: null,
+        returnRecipientCounterpartyRef: null, returnRecipientContactRef: null, apiCheckedAt: null, apiCheckError: null,
+      },
       { charged: 0, netPaid: 0, depositReceived: 0 },
       "NO_KEY",
     );

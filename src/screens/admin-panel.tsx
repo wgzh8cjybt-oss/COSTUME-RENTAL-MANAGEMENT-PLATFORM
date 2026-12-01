@@ -8,6 +8,8 @@ import { confirmDialog, haptic } from "@/client/telegram";
 import { hoursList, notificationLabel } from "@/i18n/notification-labels";
 import { normalizeUaPhone } from "@/lib/phone";
 import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, InfoTip, Notice, Row, Section, Sheet, Skeleton, TextArea, TextInput, cx } from "@/ui/kit";
+import { openExternal } from "@/client/telegram";
+import { NP_STATUS_TEXT, NpConnectionBlock, NpCreateSheet, NpDocBlock, NpPlacePicker, type NpDoc, type NpPlace, type NpStatus } from "./admin-np";
 
 /** Panel building blocks: login, roles, order actions, team, business settings (D-057). */
 
@@ -116,7 +118,7 @@ export type PanelBooking = {
   notifications: Array<{ templateKey: string; status: string; createdAt: string; sentAt: string | null }>;
   /** Nova Poshta waybill data (D-069); null for pickup and for finished orders. */
   waybillDraft: WaybillDraft | null;
-  result?: { note?: string };
+  result?: { note?: string; link?: string; number?: string };
 };
 
 type WaybillParty = { name: string | null; phone: string | null; city: string | null; warehouse: string | null };
@@ -138,11 +140,19 @@ export type WaybillDraft = {
   missing: string[];
   /** Typed in the TTN card instead of taken from the order (D-074). */
   edited: { description: boolean; declaredValue: boolean; payer: boolean; sendDate: boolean };
-  api: "NO_KEY" | "KEY_SET_NOT_CONNECTED";
+  /** Nova Poshta API connection (D-078). */
+  api: NpStatus;
+  /** Cash on delivery: typed amount (kopecks), the owner's way of collecting it, what the customer still owes. */
+  cod: { amount: number | null; method: "MONEY_TRANSFER" | "PAYMENT_CONTROL" | null; suggested: number };
+  /** What creating through the API still lacks. */
+  apiMissing: string[];
+  refs: { city: string | null; warehouse: string | null };
+  docs: { outbound: NpDoc | null; return: NpDoc | null };
 };
 export type WaybillCardBody = {
   recipientName: string; recipientPhone: string; city: string; warehouse: string; description: string | null; declaredValue: number | null;
   payer: "RECIPIENT" | "SENDER" | null; sendDate: string | null; weightG: number | null; seats: number | null;
+  cityRef: string | null; warehouseRef: string | null; codAmount: number | null;
 };
 
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Date.now()));
@@ -158,7 +168,8 @@ function statusAction(s: string, b: PanelBooking["booking"]): string {
 function usePanelAct(bookingId: string, onChange: (d: PanelBooking) => void) {
   const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const act = async (body: Record<string, unknown>, ok: string) => {
+  /** Runs the action and hands back what the server answered (null on an error, which is shown). */
+  const actRaw = async (body: Record<string, unknown>, ok: string): Promise<PanelBooking["result"] | null> => {
     setBusy(true);
     setMsg(null);
     try {
@@ -168,16 +179,17 @@ function usePanelAct(bookingId: string, onChange: (d: PanelBooking) => void) {
       const penalty = note?.startsWith("penalty:") ? ` Нараховано штраф ${formatMoney(Number(note.split(":")[1]))}.` : "";
       setMsg({ tone: "ok", text: `${ok}${penalty}${note === "completed" ? " Бронювання закрито." : ""}` });
       onChange(fresh);
-      return true;
+      return fresh.result ?? {};
     } catch (e) {
       haptic("error");
       setMsg({ tone: "danger", text: apiError(e) });
-      return false;
+      return null;
     } finally {
       setBusy(false);
     }
   };
-  return { act, busy, msg };
+  const act = async (body: Record<string, unknown>, ok: string) => (await actRaw(body, ok)) !== null;
+  return { act, actRaw, busy, msg };
 }
 
 /**
@@ -187,7 +199,7 @@ function usePanelAct(bookingId: string, onChange: (d: PanelBooking) => void) {
  */
 export function TtnCardPanel({ data, onChange }: { data: PanelBooking; onChange: (d: PanelBooking) => void }) {
   const { actions: a, booking: b } = data;
-  const { act, busy, msg } = usePanelAct(b.id, onChange);
+  const { act, actRaw, busy, msg } = usePanelAct(b.id, onChange);
   if (!data.waybillDraft) return null;
   const draft = data.waybillDraft;
   return (
@@ -210,6 +222,7 @@ export function TtnCardPanel({ data, onChange }: { data: PanelBooking; onChange:
         form={a.waybill ? <WaybillForm busy={busy} rental={b.kind !== "SALE"} onSubmit={(direction, number) => act({ type: "waybill", direction, number }, "ТТН збережено.")} /> : null}
         busy={busy}
         onSaveCard={a.waybill ? (body) => act({ type: "waybillCard", ...body }, "Картку ТТН збережено.") : undefined}
+        onNp={a.waybill ? actRaw : undefined}
       />
     </div>
   );
@@ -552,10 +565,17 @@ export function TtnCover({ d }: { d: WaybillDraft }) {
           value={d.parcel.weightG !== null && d.parcel.seats !== null ? `${kgText(d.parcel.weightG)} · ${d.parcel.seats}` : ""}
           missing={d.parcel.weightG === null || d.parcel.seats === null}
         />
+        {d.cod.amount !== null && (
+          <div className="col-span-2">
+            <CoverField label="Післяплата" value={`${formatMoney(d.cod.amount)}${d.cod.method ? ` · ${COD_METHOD[d.cod.method].toLowerCase()}` : ""}`} />
+          </div>
+        )}
       </div>
     </div>
   );
 }
+
+const COD_METHOD = { MONEY_TRANSFER: "Грошовий переказ", PAYMENT_CONTROL: "Контроль оплати" } as const;
 
 const uahInput = (kopecks: number | null) => (kopecks === null ? "" : (kopecks / 100).toFixed(kopecks % 100 ? 2 : 0).replace(".", ","));
 
@@ -566,15 +586,21 @@ const uahInput = (kopecks: number | null) => (kopecks === null ? "" : (kopecks /
 function WaybillCardForm({ d, busy, onClose, onSave }: { d: WaybillDraft; busy: boolean; onClose: () => void; onSave: (b: WaybillCardBody) => Promise<boolean> }) {
   const [v, setV] = useState({
     name: d.recipient.name ?? "", phone: d.recipient.phone ?? "", city: d.recipient.city ?? "", warehouse: d.recipient.warehouse ?? "",
+    cityRef: d.refs.city, warehouseRef: d.refs.warehouse,
     sendDate: d.sendDate ?? "", description: d.parcel.description, declared: uahInput(d.parcel.declaredValue), payer: d.payer ?? "",
     kg: d.parcel.weightG !== null ? String(d.parcel.weightG / 1000).replace(".", ",") : "", seats: d.parcel.seats !== null ? String(d.parcel.seats) : "",
+    cod: uahInput(d.cod.amount),
   });
+  // With the Nova Poshta key the city and branch are picked from its list (D-078).
+  const picker = d.api !== "NO_KEY";
   const set = <K extends keyof typeof v>(k: K, value: (typeof v)[K]) => setV((x) => ({ ...x, [k]: value }));
   const phone = normalizeUaPhone(v.phone);
   const declared = v.declared.trim() ? kop(v.declared) : null;
   const grams = v.kg.trim() ? kgToGrams(v.kg) : null;
   const seats = v.seats.trim() ? Number(v.seats) : null;
+  const cod = v.cod.trim() ? kop(v.cod) : null;
   const errors = {
+    cod: v.cod.trim() !== "" && !(cod !== null && Number.isFinite(cod) && cod >= 100),
     name: v.name.trim().length < 3, phone: !phone, city: v.city.trim().length < 2, warehouse: !v.warehouse.trim(),
     declared: v.declared.trim() !== "" && !(declared !== null && Number.isFinite(declared) && declared >= 100),
     kg: v.kg.trim() !== "" && grams === null, seats: v.seats.trim() !== "" && !(Number.isInteger(seats) && seats! >= 1 && seats! <= 100),
@@ -585,7 +611,7 @@ function WaybillCardForm({ d, busy, onClose, onSave }: { d: WaybillDraft; busy: 
     const ok = await onSave({
       recipientName: v.name.trim(), recipientPhone: phone!, city: v.city.trim(), warehouse: v.warehouse.trim(),
       description: v.description.trim() || null, declaredValue: declared, payer: (v.payer || null) as WaybillCardBody["payer"],
-      sendDate: v.sendDate || null, weightG: grams, seats,
+      sendDate: v.sendDate || null, weightG: grams, seats, cityRef: v.cityRef, warehouseRef: v.warehouseRef, codAmount: cod,
     });
     if (ok) onClose();
   };
@@ -604,10 +630,17 @@ function WaybillCardForm({ d, busy, onClose, onSave }: { d: WaybillDraft; busy: 
           <Field label="Телефон" error={errors.phone ? "Номер у форматі +380…" : undefined}>
             <TextInput type="tel" inputMode="tel" value={v.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+380 67 123 45 67" />
           </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Місто" error={errors.city ? "Місто" : undefined}><TextInput value={v.city} onChange={(e) => set("city", e.target.value)} /></Field>
-            <Field label="Відділення / поштомат" error={errors.warehouse ? "Відділення" : undefined}><TextInput value={v.warehouse} onChange={(e) => set("warehouse", e.target.value)} /></Field>
-          </div>
+          {picker ? (
+            <NpPlacePicker
+              value={{ city: v.city, cityRef: v.cityRef, warehouse: v.warehouse, warehouseRef: v.warehouseRef }}
+              onChange={(p: NpPlace) => setV((x) => ({ ...x, ...p }))}
+            />
+          ) : (
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Місто" error={errors.city ? "Місто" : undefined}><TextInput value={v.city} onChange={(e) => setV((x) => ({ ...x, city: e.target.value, cityRef: null, warehouseRef: null }))} /></Field>
+              <Field label="Відділення / поштомат" error={errors.warehouse ? "Відділення" : undefined}><TextInput value={v.warehouse} onChange={(e) => setV((x) => ({ ...x, warehouse: e.target.value, warehouseRef: null }))} /></Field>
+            </div>
+          )}
         </section>
         <section className="space-y-3">
           <p className="text-[13px] font-semibold uppercase tracking-wide text-hint">Відправлення</p>
@@ -630,15 +663,112 @@ function WaybillCardForm({ d, busy, onClose, onSave }: { d: WaybillDraft; busy: 
             <Field label="Вага, кг" error={errors.kg ? "Наприклад 1,5" : undefined}><TextInput inputMode="decimal" value={v.kg} onChange={(e) => set("kg", e.target.value)} placeholder="після пакування" /></Field>
             <Field label="Місць" error={errors.seats ? "Від 1 до 100" : undefined}><TextInput inputMode="numeric" value={v.seats} onChange={(e) => set("seats", e.target.value)} placeholder="1" /></Field>
           </div>
+          <Field label="Післяплата, грн" error={errors.cod ? "Сума від 1 грн" : undefined}>
+            <TextInput inputMode="decimal" value={v.cod} onChange={(e) => set("cod", e.target.value)} placeholder="порожньо — без післяплати" />
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            {d.cod.suggested > 0 && <Chip active={cod === d.cod.suggested} onClick={() => set("cod", uahInput(d.cod.suggested))}>Борг клієнта: {formatMoney(d.cod.suggested)}</Chip>}
+            {v.cod.trim() !== "" && <Chip onClick={() => set("cod", "")}>Без післяплати</Chip>}
+          </div>
+          {picker && v.cod.trim() !== "" && !d.cod.method && (
+            <p className="px-1 text-xs text-warn">Спосіб післяплати не обрано в «Налаштуваннях» → «Нова Пошта» — поки що в ТТН вона не потрапить.</p>
+          )}
         </section>
       </div>
     </Sheet>
   );
 }
 
-function WaybillSection({ draft: d, number, parcel, form, busy, onSaveCard }: {
+type NpAct = (body: Record<string, unknown>, ok: string) => Promise<PanelBooking["result"] | null>;
+
+/** What the waybill still lacks, in words (D-074/D-078). */
+const NP_GAPS: Record<string, string> = {
+  "recipient.name": "ПІБ одержувача", "recipient.phone": "телефон одержувача", "recipient.city": "місто одержувача", "recipient.warehouse": "відділення одержувача",
+  "sender.name": "відправника (Налаштування)", "sender.phone": "відправника (Налаштування)", "sender.city": "відправника (Налаштування)", "sender.warehouse": "відправника (Налаштування)",
+  payer: "платника", declaredValue: "оголошену вартість", sendDate: "дату відправки", "parcel.weight": "вагу", "parcel.seats": "кількість місць",
+  "recipient.cityRef": "місто зі списку НП", "recipient.warehouseRef": "відділення зі списку НП", "recipient.fullName": "прізвище та ім’я одержувача",
+};
+
+/**
+ * Creating, printing and cancelling waybills through the Nova Poshta API (D-078). Without the key — or
+ * until the card is complete — the button says what is missing; the number can still be typed by hand below.
+ */
+function NpActions({ d, busy, onNp }: { d: WaybillDraft; busy: boolean; onNp?: NpAct }) {
+  const [sheet, setSheet] = useState<"OUTBOUND" | "RETURN" | null>(null);
+  const ready = d.api === "READY";
+  const connected = d.api !== "NO_KEY";
+  const gaps = [...new Set([...d.missing, ...d.apiMissing].map((k) => NP_GAPS[k] ?? k))];
+  const print = async (doc: NpDoc) => {
+    const r = await onNp?.({ type: "npPrint", waybillId: doc.id }, "ТТН відкривається для друку.");
+    if (r?.link) openExternal(new URL(r.link, window.location.origin).toString());
+  };
+  const cancel = async (doc: NpDoc) => {
+    if (await confirmDialog(`Скасувати ТТН ${doc.number} у Новій Пошті? Вона залишиться в історії замовлення.`)) {
+      await onNp?.({ type: "npCancel", waybillId: doc.id }, "ТТН скасовано.");
+    }
+  };
+  const place = (p: WaybillParty) => [p.city, p.warehouse].filter(Boolean).join(", ") || "—";
+  const who = (p: WaybillParty) => [p.name, p.phone ? phoneText(p.phone) : null].filter(Boolean).join(", ") || "—";
+  const parcel = `${d.parcel.weightG !== null ? kgText(d.parcel.weightG) : "—"} · місць ${d.parcel.seats ?? "—"}`;
+  const preview = (direction: "OUTBOUND" | "RETURN"): Array<[string, string]> =>
+    direction === "OUTBOUND"
+      ? [
+          ["Звідки", place(d.sender)], ["Куди", place(d.recipient)], ["Одержувач", who(d.recipient)],
+          ["Дата відправки", d.sendDate ? formatDate(d.sendDate) : "—"], ["Опис", `${d.parcel.description}, ${d.parcel.pieces} шт.`],
+          ["Вага", parcel], ["Оголошена вартість", d.parcel.declaredValue !== null ? formatMoney(d.parcel.declaredValue) : "—"],
+          ["Платник доставки", (d.payer && PAYER[d.payer]) || "—"],
+          ["Післяплата", d.cod.amount !== null && d.cod.method ? `${formatMoney(d.cod.amount)} · ${COD_METHOD[d.cod.method].toLowerCase()}` : "немає"],
+        ]
+      : [
+          ["Звідки (клієнт здає)", place(d.recipient)], ["Куди (вам)", place(d.sender)], ["Здає", who(d.recipient)],
+          ["Дата відправки", d.returnTrip ? formatDate(d.returnTrip.sendBy) : "—"], ["Вага", parcel],
+          ["Оголошена вартість", d.parcel.declaredValue !== null ? formatMoney(d.parcel.declaredValue) : "—"],
+          ["Платник доставки", d.payer === "SENDER" ? "Ви — при отриманні" : "Клієнт — при відправці"],
+        ];
+  const hint = !ready
+    ? d.api === "NO_KEY"
+      ? "Номер ТТН створюватиметься тут кнопкою, коли ви підключите ключ API Нової Пошти — з даних цієї картки. Поки що створіть ТТН у застосунку чи кабінеті НП і впишіть номер нижче."
+      : NP_STATUS_TEXT[d.api]
+    : gaps.length
+      ? `Щоб створити ТТН, доповніть у «✏️ Заповнити»: ${gaps.join(", ")}.`
+      : "Перевірте дані й підтвердіть — Нова Пошта створить накладну, номер з’явиться тут.";
+  return (
+    <div className="space-y-2">
+      {d.docs.outbound ? (
+        <NpDocBlock title="ТТН клієнту" doc={d.docs.outbound} connected={connected && Boolean(onNp)} busy={busy} onPrint={() => print(d.docs.outbound!)} onCancel={() => cancel(d.docs.outbound!)} />
+      ) : (
+        <>
+          <Button block disabled={!ready || gaps.length > 0 || !onNp || busy} onClick={() => setSheet("OUTBOUND")}>Створити ТТН</Button>
+          <p className="text-xs text-hint">{hint}</p>
+        </>
+      )}
+      {d.kind === "RENTAL" && d.docs.return && (
+        <NpDocBlock title="ТТН повернення" doc={d.docs.return} connected={connected && Boolean(onNp)} busy={busy} onPrint={() => print(d.docs.return!)} onCancel={() => cancel(d.docs.return!)} />
+      )}
+      {d.kind === "RENTAL" && !d.docs.return && d.docs.outbound && ready && onNp && (
+        <>
+          <Button variant="secondary" block disabled={busy || gaps.length > 0} onClick={() => setSheet("RETURN")}>↩️ Створити ТТН повернення</Button>
+          <p className="text-xs text-hint">Клієнт отримає номер у боті й просто здасть посилку у своєму відділенні.</p>
+        </>
+      )}
+      {sheet && onNp && (
+        <NpCreateSheet
+          direction={sheet}
+          lines={preview(sheet)}
+          busy={busy}
+          onClose={() => setSheet(null)}
+          onConfirm={async (idempotencyKey) =>
+            (await onNp({ type: "npCreate", direction: sheet, idempotencyKey }, sheet === "OUTBOUND" ? "ТТН створено." : "ТТН повернення створено — клієнт отримає номер у боті.")) !== null
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+function WaybillSection({ draft: d, number, parcel, form, busy, onSaveCard, onNp }: {
   draft: WaybillDraft; number: string; parcel: React.ReactNode; form: React.ReactNode; busy: boolean;
-  onSaveCard?: (b: WaybillCardBody) => Promise<boolean>;
+  onSaveCard?: (b: WaybillCardBody) => Promise<boolean>; onNp?: NpAct;
 }) {
   const [copied, setCopied] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -690,6 +820,7 @@ function WaybillSection({ draft: d, number, parcel, form, busy, onSaveCard }: {
     d.payer && `Платник доставки: ${PAYER[d.payer]?.toLowerCase()}`,
     d.parcel.weightG !== null && `Вага: ${kgText(d.parcel.weightG)}`,
     d.parcel.seats !== null && `Кількість місць: ${d.parcel.seats}`,
+    d.cod.amount !== null && `Післяплата: ${d.cod.amount / 100} грн`,
     d.returnTrip && `Повернення: клієнт відправляє не пізніше ${formatDate(d.returnTrip.sendBy)} на ${[d.sender.city, d.sender.warehouse].filter(Boolean).join(", ") || "—"}`,
   ].filter(Boolean).join("\n");
   const unpaid = d.unpaid.charge + d.unpaid.deposit;
@@ -719,19 +850,12 @@ function WaybillSection({ draft: d, number, parcel, form, busy, onSaveCard }: {
           </Notice>
         )}
         <TtnCover d={d} />
-        {rental && (
-          <Row label="ТТН повернення" value={d.waybills.return ? <span className="font-mono font-semibold">{d.waybills.return}</span> : <span className="text-hint">ще немає</span>} />
-        )}
+        {rental && !d.waybills.return && <Row label="ТТН повернення" value={<span className="text-hint">ще немає</span>} />}
         <div className="grid grid-cols-2 gap-2">
           {onSaveCard && <Button onClick={() => setEditing(true)}>✏️ Заповнити</Button>}
           <Button variant="secondary" className={cx(!onSaveCard && "col-span-2")} onClick={() => copy("all", allText)}>{copied === "all" ? "✓ Скопійовано" : "📋 Скопіювати"}</Button>
         </div>
-        <Button block disabled>Створити ТТН</Button>
-        <p className="text-xs text-hint">
-          {d.api === "NO_KEY"
-            ? "Номер ТТН створюватиметься тут кнопкою, коли ви підключите ключ API Нової Пошти — з даних цієї картки. Поки що створіть ТТН у застосунку чи кабінеті НП і впишіть номер нижче."
-            : "Ключ API Нової Пошти отримано — підключення в роботі. Поки що створіть ТТН у застосунку чи кабінеті НП і впишіть номер нижче."}
-        </p>
+        <NpActions d={d} busy={busy} onNp={onNp} />
         {parcel}
         <button type="button" className="w-full py-1 text-center text-sm font-medium text-accent" onClick={() => setFields((x) => !x)}>
           {fields ? "Сховати поля для копіювання ▲" : "Поля для копіювання по одному ▼"}
@@ -1023,6 +1147,9 @@ type Settings = {
   novaPoshta: {
     enabled: boolean; outboundTransitDays: number | null; returnTransitDays: number | null;
     senderName: string | null; senderPhone: string | null; senderCity: string | null; senderWarehouse: string | null; payer: "RECIPIENT" | "SENDER" | null;
+    /** Nova Poshta API (D-078). */
+    codMethod: "MONEY_TRANSFER" | "PAYMENT_CONTROL" | null; senderCityRef: string | null; senderWarehouseRef: string | null;
+    apiCheckedAt: string | null; apiCheckError: string | null;
   };
   pickup: { enabled: boolean; address: string | null; instructions: string | null; weekdays: number[]; openTime: string | null; closeTime: string | null; slotMinutes: number | null };
   prepayment: { enabled: boolean; holdMinutes: number | null };
@@ -1067,7 +1194,7 @@ export function ProfileCard({ me, onLogout }: { me: Me; onLogout: () => void }) 
 }
 
 export function BusinessSettings() {
-  const query = useFetch<{ settings: Settings; integrations?: { cardPayments: boolean } }>("/api/admin/settings");
+  const query = useFetch<{ settings: Settings; integrations?: { cardPayments: boolean; novaPoshta?: NpStatus } }>("/api/admin/settings");
   if (query.error) return <ErrorState onRetry={query.reload} />;
   if (!query.data) return <Skeleton className="h-64" />;
   return (
@@ -1084,12 +1211,12 @@ export function BusinessSettings() {
           )}
         </Card>
       </Section>
-      <SettingsForm key={JSON.stringify(query.data.settings)} initial={query.data.settings} reload={query.reload} />
+      <SettingsForm key={JSON.stringify(query.data.settings)} initial={query.data.settings} npStatus={query.data.integrations?.novaPoshta ?? "NO_KEY"} reload={query.reload} />
     </>
   );
 }
 
-function SettingsForm({ initial: s, reload }: { initial: Settings; reload: () => void }) {
+function SettingsForm({ initial: s, npStatus, reload }: { initial: Settings; npStatus: NpStatus; reload: () => void }) {
   const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
   const [v, setV] = useState({
     brand: s.brand.name,
@@ -1241,7 +1368,7 @@ function SettingsForm({ initial: s, reload }: { initial: Settings; reload: () =>
             <InfoTip title="Відправник для ТТН">
               <p>Ці дані підставляються в кожну ТТН замовлення з доставкою (картка замовлення → «ТТН Нової Пошти»): хто відправляє, телефон і відділення, з якого ви відправляєте посилки.</p>
               <p>На це ж відділення клієнти повертають костюми після оренди.</p>
-              <p>Після підключення ключа API Нової Пошти відправник візьметься з вашого кабінету НП, а відділення — звідси.</p>
+              <p>Після підключення ключа API Нової Пошти відправник візьметься з вашого кабінету НП, а місто й відділення ви оберете зі списку НП у блоці «Підключення API» нижче.</p>
             </InfoTip>
           </p>
           <Field label="ПІБ або назва ФОП"><TextInput value={v.npSenderName} onChange={(e) => set("npSenderName", e.target.value)} placeholder="Прізвище Імʼя По батькові" /></Field>
@@ -1278,6 +1405,7 @@ function SettingsForm({ initial: s, reload }: { initial: Settings; reload: () =>
             Зберегти Нову Пошту
           </Button>
         </Card>
+        <NpConnectionBlock status={npStatus} np={s.novaPoshta} onChanged={reload} />
       </Section>
       <Section title="Група в Telegram">
         <Card className="space-y-3">

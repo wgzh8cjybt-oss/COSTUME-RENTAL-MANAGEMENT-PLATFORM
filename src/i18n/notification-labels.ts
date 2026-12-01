@@ -13,6 +13,8 @@ const LABELS: Record<string, { uk: string; ru: string }> = {
   "deposit.received": { uk: "Заставу отримано", ru: "Залог получен" },
   "delivery.shipped": { uk: "Костюм відправлено", ru: "Костюм отправлен" },
   "delivery.delivered": { uk: "Посилку доставлено", ru: "Посылка доставлена" },
+  "delivery.arrived": { uk: "Посилка у відділенні", ru: "Посылка в отделении" },
+  "delivery.return_waybill": { uk: "ТТН для повернення", ru: "ТТН для возврата" },
   "return.reminder": { uk: "Нагадування про повернення", ru: "Напоминание о возврате" },
   "return.expected": { uk: "Очікуємо повернення", ru: "Ожидаем возврат" },
   "return.received": { uk: "Костюм повернено", ru: "Костюм возвращён" },

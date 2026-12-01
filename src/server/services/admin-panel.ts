@@ -12,8 +12,9 @@ import { canTransition, PRE_HANDOVER } from "./booking/status";
 import { addWaybill, saveWaybillCard, setParcelDetails, updatePickupDetails } from "./delivery";
 import { prepaymentDue, recordDepositReceived, recordPayment, recordPrepayment, refundDeposit, withholdDeposit } from "./ledger";
 import { inspectUnit } from "./returns";
+import { cancelWaybillViaApi, createWaybillViaApi, npPrintLink } from "./nova-poshta";
 import { getSettings } from "./settings";
-import { buildWaybillDraft } from "./waybill-draft";
+import { buildWaybillDraft, WAYBILL_DRAFT_SELECT } from "./waybill-draft";
 import { novaPoshtaApiStatus } from "@/server/integrations/nova-poshta/status";
 
 /**
@@ -80,7 +81,7 @@ export async function getPanelBooking(actor: Actor, bookingId: string) {
     },
     notifications,
     /** Everything for the Nova Poshta waybill, to copy into the NP app now / send via the API later (D-069). */
-    waybillDraft: open && b.deliveryMethod === "NOVA_POSHTA" ? buildWaybillDraft(b, settings.novaPoshta, balances, novaPoshtaApiStatus()) : null,
+    waybillDraft: open && b.deliveryMethod === "NOVA_POSHTA" ? buildWaybillDraft(b, settings.novaPoshta, balances, novaPoshtaApiStatus(settings.novaPoshta)) : null,
   };
 }
 
@@ -105,7 +106,16 @@ export const panelAction = z.discriminatedUnion("type", [
     description: z.string().nullable().optional(), declaredValue: z.int().nullable().optional(),
     payer: z.enum(["RECIPIENT", "SENDER"]).nullable().optional(), sendDate: z.string().nullable().optional(),
     weightG: z.int().nullable().optional(), seats: z.int().nullable().optional(),
+    /** Picked from the Nova Poshta list (D-078) and cash on delivery in kopecks (null = none). */
+    cityRef: z.string().nullable().optional(), warehouseRef: z.string().nullable().optional(),
+    codAmount: z.int().nullable().optional(),
   }),
+  /** Create the waybill through the Nova Poshta API after the preview was confirmed (D-078). */
+  z.object({ type: z.literal("npCreate"), direction: z.enum(["OUTBOUND", "RETURN"]), idempotencyKey: z.string().min(8).max(100) }),
+  /** Cancel a waybill made through the API that Nova Poshta has not received yet. */
+  z.object({ type: z.literal("npCancel"), waybillId: z.uuid() }),
+  /** A short-lived link to print the waybill (PDF). */
+  z.object({ type: z.literal("npPrint"), waybillId: z.uuid() }),
   z.object({ type: z.literal("pickupAddress"), address: z.string() }),
   z.object({
     type: z.literal("prices"),
@@ -131,7 +141,7 @@ export const panelAction = z.discriminatedUnion("type", [
 ]);
 export type PanelAction = z.input<typeof panelAction>;
 
-export async function performPanelAction(actor: Actor, bookingId: string, raw: PanelAction): Promise<{ note?: string }> {
+export async function performPanelAction(actor: Actor, bookingId: string, raw: PanelAction): Promise<{ note?: string; link?: string; number?: string }> {
   const a = parseInput(panelAction, raw);
   const id = parseInput(z.uuid(), bookingId);
   switch (a.type) {
@@ -170,6 +180,18 @@ export async function performPanelAction(actor: Actor, bookingId: string, raw: P
       const res = await saveWaybillCard(actor, { bookingId: id, ...card });
       return res.changed ? {} : { note: "unchanged" };
     }
+    case "npCreate": {
+      const res = await createWaybillViaApi(actor, { bookingId: id, direction: a.direction, idempotencyKey: a.idempotencyKey });
+      return { number: res.number, ...(res.created ? {} : { note: "existing" }) };
+    }
+    case "npCancel":
+      await assertWaybillOf(id, a.waybillId);
+      await cancelWaybillViaApi(actor, { waybillId: a.waybillId });
+      return {};
+    case "npPrint": {
+      await assertWaybillOf(id, a.waybillId);
+      return { link: (await npPrintLink(actor, { waybillId: a.waybillId })).path };
+    }
     case "pickupAddress":
       await updatePickupDetails(actor, { bookingId: id, address: a.address });
       return {};
@@ -189,20 +211,15 @@ export async function performPanelAction(actor: Actor, bookingId: string, raw: P
   }
 }
 
+/** The waybill must belong to the order the action is about. */
+async function assertWaybillOf(bookingId: string, waybillId: string) {
+  const w = await getPrisma().novaPoshtaWaybill.findFirst({ where: { id: waybillId, delivery: { bookingId } }, select: { id: true } });
+  if (!w) throw new DomainError("NOT_FOUND", "Waybill not found");
+}
+
 /** Nova Poshta orders that still have to be sent (no outbound TTN yet). */
 const TTN_OPEN: BookingStatus[] = ["NEW_REQUEST", "RESERVED", "AWAITING_PAYMENT", "PREPARING", "READY_TO_SHIP"];
-const TTN_SELECT = {
-  id: true, number: true, kind: true, status: true, contactName: true, contactPhone: true, startDate: true, endDate: true,
-  depositAmount: true, saleAmount: true,
-  items: {
-    where: { isActive: true },
-    select: {
-      quantity: true, product: { select: { name: true } }, variant: { select: { sizeLabel: true } },
-      units: { where: { isActive: true }, select: { unit: { select: { inventoryNumber: true } } } },
-    },
-  },
-  delivery: { include: { waybills: { where: { isActive: true } } } },
-} as const;
+const TTN_SELECT = WAYBILL_DRAFT_SELECT;
 
 /**
  * «📦 ТТН» on the orders tab (D-074, owner 01.12.2026: «готова и заполнена отдельно»): every Nova Poshta order
@@ -219,7 +236,7 @@ export async function listTtnCards(actor: Actor) {
     take: 100,
   });
   return rows.map((b) => {
-    const d = buildWaybillDraft(b, settings.novaPoshta, { charged: 0, netPaid: 0, depositReceived: 0 }, novaPoshtaApiStatus());
+    const d = buildWaybillDraft(b, settings.novaPoshta, { charged: 0, netPaid: 0, depositReceived: 0 }, novaPoshtaApiStatus(settings.novaPoshta));
     return {
       id: b.id, number: b.number, kind: b.kind, status: b.status, contactName: b.contactName,
       sendDate: d.sendDate, city: d.recipient.city, warehouse: d.recipient.warehouse, missing: d.missing,
@@ -236,5 +253,5 @@ export async function customerTtnCard(customerId: string) {
     orderBy: { createdAt: "desc" },
   });
   if (!b) return null;
-  return { bookingId: b.id, number: b.number, draft: buildWaybillDraft(b, settings.novaPoshta, { charged: 0, netPaid: 0, depositReceived: 0 }, novaPoshtaApiStatus()) };
+  return { bookingId: b.id, number: b.number, draft: buildWaybillDraft(b, settings.novaPoshta, { charged: 0, netPaid: 0, depositReceived: 0 }, novaPoshtaApiStatus(settings.novaPoshta)) };
 }

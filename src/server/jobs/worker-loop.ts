@@ -4,6 +4,7 @@ import { reconcileCardPayments } from "@/server/services/payments";
 import { adminBotApi, clientBotApi } from "@/server/integrations/telegram/bot-api";
 import { sendAdminNotifications, sendClientNotifications } from "./notification-sender";
 import { processDuePhotos } from "./photo-processor";
+import { trackActiveWaybills } from "@/server/services/nova-poshta";
 import { applyOwnerPriceSheets, approveStarterPhotos, autoImportStarterCatalog, publishStarterAtZero } from "@/server/services/starter-catalog";
 import { claimJobs, completeJob, failJob, jobHandlers } from "./queue";
 import "./handlers"; // registers job handlers (stage 6C: delete group greetings)
@@ -12,7 +13,7 @@ import "./handlers"; // registers job handlers (stage 6C: delete group greetings
  * Background work (one loop per process):
  * - every 5 s: send queued notifications through the client and admin bots;
  * - every 60 s: expire unpaid holds, mark overdue rentals, queue return reminders, run jobs, approve the
- *   owner's checked starter photos once processed (D-077);
+ *   owner's checked starter photos once processed (D-077), Nova Poshta tracking every 30 min (D-078);
  * - every 10 s: background removal for queued catalog photos (D-002). It runs alongside, not inside the
  *   tick: one photo takes ~10–20 s in a separate process, and notifications must not wait for it.
  * Without bot tokens notifications simply stay queued (nothing is faked).
@@ -42,6 +43,12 @@ async function approveOwnerPhotos() {
 
 async function slowTick() {
   await approveOwnerPhotos();
+  // Nova Poshta parcels of open orders (D-078): asked every 30 minutes, only with the key.
+  const parcels = await trackActiveWaybills().catch((error: unknown) => {
+    console.error(JSON.stringify({ worker: "np-tracking", error: error instanceof Error ? error.message : String(error) }));
+    return null;
+  });
+  if (parcels?.checked) log({ npTracking: parcels });
   const expired = await expireUnpaidHolds();
   const overdue = await markOverdueBookings();
   const reminders = await enqueueReturnReminders();

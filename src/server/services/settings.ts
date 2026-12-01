@@ -3,7 +3,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import type { DeliveryMethod } from "@/generated/prisma/enums";
 import { getPrisma } from "@/server/db/client";
 import type { Db } from "@/server/db/tx";
-import type { Actor } from "@/server/auth/actor";
+import { SYSTEM_ACTOR, type Actor } from "@/server/auth/actor";
 import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
 import { audit } from "./audit";
@@ -73,6 +73,25 @@ export const settingsSchema = z.object({
       senderWarehouse: z.string().trim().min(1).max(160).nullable().default(null),
       /** Who pays Nova Poshta for delivery: the recipient at the branch, or the sender. */
       payer: z.enum(["RECIPIENT", "SENDER"]).nullable().default(null),
+      /**
+       * Cash on delivery (D-078): «Грошовий переказ» (the money comes back to the sender) or «Контроль
+       * оплати» (needs a contract with Nova Poshta). Null = not chosen: no cash on delivery in waybills.
+       */
+      codMethod: z.enum(["MONEY_TRANSFER", "PAYMENT_CONTROL"]).nullable().default(null),
+      /**
+       * The sender in Nova Poshta (D-078): found by «Перевірити ключ» (counterparty and contact person of
+       * the account) and chosen from the Nova Poshta directory (city, branch). Null until then.
+       */
+      senderCounterpartyRef: z.string().trim().min(1).max(64).nullable().default(null),
+      senderContactRef: z.string().trim().min(1).max(64).nullable().default(null),
+      senderCityRef: z.string().trim().min(1).max(64).nullable().default(null),
+      senderWarehouseRef: z.string().trim().min(1).max(64).nullable().default(null),
+      /** The owner as the recipient of return waybills (D-078): made through the API at the first return. */
+      returnRecipientCounterpartyRef: z.string().trim().min(1).max(64).nullable().default(null),
+      returnRecipientContactRef: z.string().trim().min(1).max(64).nullable().default(null),
+      /** The last «Перевірити ключ»: when it passed, or what Nova Poshta answered. */
+      apiCheckedAt: z.string().max(40).nullable().default(null),
+      apiCheckError: z.string().max(500).nullable().default(null),
     })
     .prefault({}),
   /**
@@ -149,6 +168,23 @@ export async function updateSettings(actor: Actor, patch: SettingsPatch): Promis
   for (const [section, value] of Object.entries(patch)) {
     merged[section] = { ...(current as Record<string, object>)[section], ...value };
   }
+  // A sender city or branch typed by hand no longer matches the one chosen from the Nova Poshta directory.
+  const np = patch.novaPoshta as Partial<BusinessSettings["novaPoshta"]> | undefined;
+  if (np) {
+    const next = merged.novaPoshta as BusinessSettings["novaPoshta"];
+    if ("senderCity" in np && np.senderCity !== current.novaPoshta.senderCity && !("senderCityRef" in np)) {
+      next.senderCityRef = null;
+      next.senderWarehouseRef = null;
+    }
+    if ("senderWarehouse" in np && np.senderWarehouse !== current.novaPoshta.senderWarehouse && !("senderWarehouseRef" in np)) {
+      next.senderWarehouseRef = null;
+    }
+    // The owner as a return recipient in Nova Poshta was made from the old name or phone.
+    if (("senderName" in np && np.senderName !== current.novaPoshta.senderName) || ("senderPhone" in np && np.senderPhone !== current.novaPoshta.senderPhone)) {
+      next.returnRecipientCounterpartyRef = null;
+      next.returnRecipientContactRef = null;
+    }
+  }
   const parsed = settingsSchema.safeParse(merged);
   if (!parsed.success) {
     throw new DomainError("VALIDATION", "Invalid settings", z.treeifyError(parsed.error));
@@ -163,6 +199,24 @@ export async function updateSettings(actor: Actor, patch: SettingsPatch): Promis
     await audit(tx, actor, "settings.update", { type: "BusinessSettings", id: "1" }, { patch } as Prisma.InputJsonValue);
   });
   return parsed.data;
+}
+
+/**
+ * Server-side only (D-078): Nova Poshta references the server found through the API (the owner as a return
+ * recipient). Not reachable from any request; recorded in the audit log as the system.
+ */
+export async function saveNovaPoshtaRefs(
+  refs: Partial<Pick<BusinessSettings["novaPoshta"], "returnRecipientCounterpartyRef" | "returnRecipientContactRef">>,
+): Promise<void> {
+  const db = getPrisma();
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('business-settings'))`;
+    const current = await getSettings(tx as unknown as Db);
+    const parsed = settingsSchema.parse({ ...current, novaPoshta: { ...current.novaPoshta, ...refs } });
+    const data = parsed as unknown as Prisma.InputJsonValue;
+    await tx.businessSettings.upsert({ where: { id: 1 }, create: { id: 1, data }, update: { data } });
+    await audit(tx, SYSTEM_ACTOR, "settings.np_refs", { type: "BusinessSettings", id: "1" }, { fields: Object.keys(refs) });
+  });
 }
 
 export type BookingRules = {

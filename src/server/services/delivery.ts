@@ -112,6 +112,11 @@ export const waybillCardInput = z.object({
   sendDate: z.string().refine(isLocalDate, "YYYY-MM-DD").nullable().optional(),
   weightG: z.int().min(10).max(1_000_000).nullable().optional(),
   seats: z.int().min(1).max(100).nullable().optional(),
+  /** Chosen from the Nova Poshta list (D-078); without them a typed city / branch has no reference. */
+  cityRef: z.string().trim().min(8).max(64).nullable().optional(),
+  warehouseRef: z.string().trim().min(8).max(64).nullable().optional(),
+  /** Cash on delivery, kopecks (D-078): null = none; left out = unchanged. */
+  codAmount: z.int().min(100).max(100_000_000).nullable().optional(),
 });
 
 /**
@@ -154,12 +159,20 @@ export async function saveWaybillCard(actor: Actor, raw: z.input<typeof waybillC
       waybillSendDate: typed(input.sendDate, def.sendDate),
       parcelWeightG: input.weightG === undefined ? delivery.parcelWeightG : input.weightG,
       parcelSeats: input.seats === undefined ? delivery.parcelSeats : input.seats,
+      codAmount: input.codAmount === undefined ? delivery.codAmount : input.codAmount,
+      // A reference comes with the city / branch picked from the Nova Poshta list; a typed one has none.
+      cityRef: input.cityRef !== undefined ? input.cityRef : input.city !== delivery.city ? null : delivery.cityRef,
+      warehouseRef:
+        input.warehouseRef !== undefined
+          ? input.warehouseRef
+          : input.city !== delivery.city || input.warehouse !== delivery.warehouse ? null : delivery.warehouseRef,
     };
     const before = {
       recipientName: delivery.recipientName, recipientPhone: delivery.recipientPhone, city: delivery.city, warehouse: delivery.warehouse,
       waybillDescription: delivery.waybillDescription, waybillDeclaredValue: delivery.waybillDeclaredValue, waybillPayer: delivery.waybillPayer,
       waybillSendDate: delivery.waybillSendDate ? delivery.waybillSendDate.toISOString().slice(0, 10) : null,
       parcelWeightG: delivery.parcelWeightG, parcelSeats: delivery.parcelSeats,
+      codAmount: delivery.codAmount, cityRef: delivery.cityRef, warehouseRef: delivery.warehouseRef,
     };
     const changed = (Object.keys(next) as Array<keyof typeof next>).filter((k) => next[k] !== before[k]);
     if (changed.length === 0) return { changed: false };
@@ -168,9 +181,10 @@ export async function saveWaybillCard(actor: Actor, raw: z.input<typeof waybillC
       data: {
         ...next,
         waybillSendDate: next.waybillSendDate ? localDateToDb(next.waybillSendDate) : null,
-        // Nova Poshta references belong to the old city / branch: the API looks them up again.
-        ...(next.city !== before.city ? { cityRef: null } : {}),
-        ...(next.city !== before.city || next.warehouse !== before.warehouse ? { warehouseRef: null } : {}),
+        // The customer in Nova Poshta was made with the old name or phone (D-078).
+        ...(next.recipientName !== before.recipientName || next.recipientPhone !== before.recipientPhone
+          ? { recipientCounterpartyRef: null, recipientContactRef: null }
+          : {}),
       },
     });
     await audit(tx, actor, "delivery.waybill_card", { type: "Booking", id: input.bookingId }, {

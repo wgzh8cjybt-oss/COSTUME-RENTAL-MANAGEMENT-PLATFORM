@@ -21,7 +21,11 @@ export const Template = {
   PAYMENT_CONFIRMED: "payment.confirmed",
   DEPOSIT_RECEIVED: "deposit.received",
   SHIPPED: "delivery.shipped",
+  /** Nova Poshta says the parcel is at the customer's branch / parcel locker (D-078, tracking). */
+  PARCEL_ARRIVED: "delivery.arrived",
   DELIVERED: "delivery.delivered",
+  /** The return waybill was made through the API (D-078): the customer only hands the parcel in. */
+  RETURN_WAYBILL: "delivery.return_waybill",
   RETURN_EXPECTED: "return.expected",
   RETURN_RECEIVED: "return.received",
   DEPOSIT_REFUNDED: "deposit.refunded",

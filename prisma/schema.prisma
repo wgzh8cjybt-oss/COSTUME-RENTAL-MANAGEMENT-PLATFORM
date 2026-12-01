@@ -875,6 +875,15 @@ model Delivery {
   waybillDeclaredValue Int?
   waybillPayer         WaybillPayer?
   waybillSendDate      DateTime?     @db.Date
+  /// Cash on delivery (D-078): kopecks the recipient pays at the branch. Null = none.
+  codAmount            Int?
+  /// The recipient in Nova Poshta, made through the API when a waybill is created (D-078); reset when the
+  /// name or phone changes.
+  recipientCounterpartyRef String?
+  recipientContactRef      String?
+  /// A waybill is being created through the API right now (D-078): a second request waits instead of
+  /// making a duplicate.
+  waybillLeaseAt       DateTime?     @db.Timestamptz(3)
   shippedAt          DateTime?           @db.Timestamptz(3)
   deliveredAt        DateTime?           @db.Timestamptz(3)
   handedOverAt       DateTime?           @db.Timestamptz(3)
@@ -903,6 +912,11 @@ model NovaPoshtaWaybill {
   trackedAt      DateTime?        @db.Timestamptz(3)
   isActive       Boolean          @default(true)
   idempotencyKey String?          @unique
+  /// Nova Poshta's own id of a waybill made through the API (D-078): needed to cancel it.
+  ref            String?
+  /// Delivery cost Nova Poshta calculated, kopecks.
+  costOnSite     Int?
+  estimatedDeliveryDate DateTime? @db.Date
   createdById    String?          @db.Uuid
   createdAt      DateTime         @default(now()) @db.Timestamptz(3)
 

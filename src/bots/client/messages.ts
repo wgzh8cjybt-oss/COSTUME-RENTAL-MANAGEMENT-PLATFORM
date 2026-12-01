@@ -50,6 +50,14 @@ export const NOTIFICATION_TEXTS = {
     uk: "🚚 Костюм за бронюванням <b>{number}</b> вже їде до вас Новою Поштою!\nТТН: <code>{ttn}</code>",
     ru: "🚚 Костюм по бронированию <b>{number}</b> уже едет к вам Новой Почтой!\nТТН: <code>{ttn}</code>",
   },
+  "delivery.arrived": {
+    uk: "📦 Посилка за бронюванням <b>{number}</b> вже чекає на вас у відділенні Нової Пошти.\nТТН: <code>{ttn}</code>",
+    ru: "📦 Посылка по бронированию <b>{number}</b> уже ждёт вас в отделении Новой Почты.\nТТН: <code>{ttn}</code>",
+  },
+  "delivery.return_waybill": {
+    uk: "↩️ ТТН для повернення костюма за бронюванням <b>{number}</b>: <code>{ttnBack}</code>\nЗдайте посилку до {deadline} у відділенні, де ви її отримали, — назвіть цей номер.",
+    ru: "↩️ ТТН для возврата костюма по бронированию <b>{number}</b>: <code>{ttnBack}</code>\nСдайте посылку до {deadline} в отделении, где вы её получили, — назовите этот номер.",
+  },
   "delivery.delivered": {
     uk: "📦 Посилку за бронюванням <b>{number}</b> доставлено. Гарного свята! 🎉",
     ru: "📦 Посылка по бронированию <b>{number}</b> доставлена. Отличного праздника! 🎉",
@@ -111,6 +119,10 @@ export const NOTIFICATION_TEXTS = {
     uk: "🚚 Замовлення <b>{number}</b> вже їде до вас Новою Поштою!\nТТН: <code>{ttn}</code>",
     ru: "🚚 Заказ <b>{number}</b> уже едет к вам Новой Почтой!\nТТН: <code>{ttn}</code>",
   },
+  "sale.arrived": {
+    uk: "📦 Замовлення <b>{number}</b> вже чекає на вас у відділенні Нової Пошти.\nТТН: <code>{ttn}</code>",
+    ru: "📦 Заказ <b>{number}</b> уже ждёт вас в отделении Новой Почты.\nТТН: <code>{ttn}</code>",
+  },
   "sale.prices_changed": {
     uk: "💰 Ціну замовлення <b>{number}</b> змінено. До сплати: <b>{total}</b>.",
     ru: "💰 Цена заказа <b>{number}</b> изменена. К оплате: <b>{total}</b>.",
@@ -128,6 +140,7 @@ export const SALE_TEXT_OF: Partial<Record<string, keyof typeof NOTIFICATION_TEXT
   "payment.awaited": "sale.payment_awaited",
   "payment.confirmed": "sale.payment_confirmed",
   "delivery.shipped": "sale.shipped",
+  "delivery.arrived": "sale.arrived",
   "booking.prices_changed": "sale.prices_changed",
   "pickup.details_changed": "sale.pickup_details_changed",
 };

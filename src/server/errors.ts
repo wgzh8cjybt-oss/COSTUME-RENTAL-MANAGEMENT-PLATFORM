@@ -19,6 +19,8 @@ export type DomainErrorCode =
   | "INSPECTION_INCOMPLETE"
   | "UNAUTHENTICATED"
   | "NOT_CONFIGURED"
+  /** Nova Poshta refused or did not answer (D-078); the message is theirs, `details.retryable` says if trying again helps. */
+  | "NP_ERROR"
   | "RATE_LIMITED";
 
 export class DomainError extends Error {
