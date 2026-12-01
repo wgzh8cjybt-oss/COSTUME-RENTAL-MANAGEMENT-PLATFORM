@@ -83,7 +83,9 @@ export function CostumeScreen({ slug }: { slug: string }) {
   const name = pick(product.name, locale);
   const variant = product.variants.find((v) => v.id === variantId) ?? product.variants[0];
   const canBuy = product.salePrice !== null;
-  const buying = canBuy && mode === "BUY";
+  // Every costume shows «Орендувати / Купити» (owner 01.12.2026, D-082); without a sale price buying waits for it.
+  const showModes = product.kind !== "ACCESSORY" || canBuy;
+  const buying = showModes && mode === "BUY";
 
   const addToCart = () => {
     if (!variant) return;
@@ -101,7 +103,7 @@ export function CostumeScreen({ slug }: { slug: string }) {
       <Gallery photos={product.photos} alt={name} />
       <div className="mt-4 space-y-1 px-1">
         <h1 className="text-[24px] font-bold leading-tight">{name}</h1>
-        {canBuy && (
+        {showModes && (
           <div className="my-2 grid grid-cols-2 gap-1 rounded-2xl bg-section p-1" role="tablist">
             {(["RENT", "BUY"] as const).map((m) => (
               <button
@@ -121,7 +123,12 @@ export function CostumeScreen({ slug }: { slug: string }) {
             ))}
           </div>
         )}
-        {buying ? (
+        {buying && !canBuy ? (
+          <>
+            <p className="text-lg font-semibold text-hint">{t("costume.noSalePrice")}</p>
+            <p className="text-sm text-hint">{t("costume.noSalePriceNote")}</p>
+          </>
+        ) : buying ? (
           <>
             <p className="text-lg">
               <span className="font-bold text-accent">{formatMoney(product.salePrice!)}</span>
@@ -271,7 +278,7 @@ export function CostumeScreen({ slug }: { slug: string }) {
         ) : (
           <div className="flex items-center gap-3">
             <Stepper value={qty} onChange={setQty} min={1} />
-            <Button block onClick={addToCart} disabled={!variant}>{t(buying ? "costume.addToCartBuy" : "costume.addToCart")}</Button>
+            <Button block onClick={addToCart} disabled={!variant || (buying && !canBuy)}>{t(buying ? "costume.addToCartBuy" : "costume.addToCart")}</Button>
           </div>
         )}
       </BottomBar>

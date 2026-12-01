@@ -1212,7 +1212,54 @@ export function BusinessSettings() {
         </Card>
       </Section>
       <SettingsForm key={JSON.stringify(query.data.settings)} initial={query.data.settings} npStatus={query.data.integrations?.novaPoshta ?? "NO_KEY"} reload={query.reload} />
+      <TermsEditor />
     </>
+  );
+}
+
+const TERMS: Array<[string, string]> = [["terms.rental", "Оренда"], ["terms.return", "Повернення"], ["terms.deposit", "Застава"], ["terms.delivery", "Доставка"]];
+
+/** «Умови для клієнтів» (D-081): the four texts customers see on the «Умови» tab of the catalog. */
+function TermsEditor() {
+  const query = useFetch<{ texts: Record<string, string | null> }>("/api/admin/texts");
+  if (query.error) return <ErrorState onRetry={query.reload} />;
+  if (!query.data) return <Skeleton className="h-40" />;
+  return <TermsForm key={JSON.stringify(query.data.texts)} texts={query.data.texts} reload={query.reload} />;
+}
+
+function TermsForm({ texts, reload }: { texts: Record<string, string | null>; reload: () => void }) {
+  const [v, setV] = useState<Record<string, string>>(() => Object.fromEntries(TERMS.map(([k]) => [k, texts[k] ?? ""])));
+  const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const changed = TERMS.filter(([k]) => v[k]!.trim() && v[k]!.trim() !== (texts[k] ?? "").trim());
+  const save = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      for (const [key] of changed) await api.put("/api/admin/texts", { key, value: v[key]!.trim() });
+      haptic("success");
+      setMsg({ tone: "ok", text: "Умови збережено — клієнти бачать їх у вкладці «Умови»." });
+      reload();
+    } catch (e) {
+      haptic("error");
+      setMsg({ tone: "danger", text: apiError(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Section title="Умови для клієнтів">
+      <Card className="space-y-3">
+        <p className="text-sm text-hint">Що клієнти бачать у вкладці «Умови» каталогу. Ціни й застави — у картках костюмів, тут їх не дублюйте.</p>
+        {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+        {TERMS.map(([key, label]) => (
+          <Field key={key} label={label}>
+            <TextArea rows={6} value={v[key]} onChange={(e) => setV((x) => ({ ...x, [key]: e.target.value }))} placeholder="Ще не заповнено — клієнти бачать «Власник ще не опублікував ці умови»." />
+          </Field>
+        ))}
+        <Button block loading={busy} disabled={changed.length === 0} onClick={save}>Зберегти умови</Button>
+      </Card>
+    </Section>
   );
 }
 

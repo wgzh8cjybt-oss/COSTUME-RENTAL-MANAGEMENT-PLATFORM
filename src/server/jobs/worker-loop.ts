@@ -5,6 +5,7 @@ import { adminBotApi, clientBotApi } from "@/server/integrations/telegram/bot-ap
 import { sendAdminNotifications, sendClientNotifications } from "./notification-sender";
 import { processDuePhotos } from "./photo-processor";
 import { trackActiveWaybills } from "@/server/services/nova-poshta";
+import { fillExampleTerms } from "@/server/services/texts";
 import { applyOwnerPriceSheets, approveStarterPhotos, autoImportStarterCatalog, hideStarterExtraPhotos, publishStarterAtZero } from "@/server/services/starter-catalog";
 import { claimJobs, completeJob, failJob, jobHandlers } from "./queue";
 import "./handlers"; // registers job handlers (stage 6C: delete group greetings)
@@ -107,6 +108,10 @@ export async function runWorkerLoop(shouldStop: () => boolean = () => false): Pr
     .then(() => hideStarterExtraPhotos())
     .then((r) => r.hidden > 0 && log({ starterExtraPhotosHidden: r.hidden }))
     .catch((error: unknown) => console.error(JSON.stringify({ worker: "starter-catalog", error: error instanceof Error ? error.message : String(error) })));
+  // Owner: «пропиши условия, хотя бы пример» — example terms where nothing is written yet, once (D-081).
+  void fillExampleTerms()
+    .then((r) => r.filled.length > 0 && log({ exampleTerms: r.filled }))
+    .catch((error: unknown) => console.error(JSON.stringify({ worker: "example-terms", error: error instanceof Error ? error.message : String(error) })));
   for (let tick = 0; !shouldStop(); tick++) {
     try {
       if (tick % SLOW_EVERY === 0) await slowTick();
