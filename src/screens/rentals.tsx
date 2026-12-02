@@ -42,8 +42,10 @@ function period(b: BookingListItem) {
 }
 
 /** A purchase (D-066): when it is handed over — the pickup time or the day the parcel arrives. */
-function handover(b: BookingListItem) {
-  return b.pickupAt ? formatDateTime(b.pickupAt) : formatDate(b.startDate);
+function handover(b: BookingListItem, agreed: string) {
+  if (b.pickupAt) return formatDateTime(b.pickupAt);
+  // Picked up without a chosen time (D-090): agreed together with the pickup address.
+  return b.deliveryMethod === "PICKUP" ? agreed : formatDate(b.startDate);
 }
 
 function KindLabel({ kind }: { kind: "RENTAL" | "SALE" }) {
@@ -86,7 +88,7 @@ export function RentalsScreen() {
                     <BookingStatusBadge status={b.status} />
                   </div>
                   <p className="mt-1 truncate text-sm">{b.items.map((i) => pick(i.product.name, locale)).join(", ")}</p>
-                  <p className="mt-1 text-sm text-hint">{b.kind === "SALE" ? `${t("rental.handover")}: ${handover(b)}` : period(b)}</p>
+                  <p className="mt-1 text-sm text-hint">{b.kind === "SALE" ? `${t("rental.handover")}: ${handover(b, t("rental.handoverAgreed"))}` : period(b)}</p>
                   <div className="mt-2 flex items-center justify-between">
                     <PaymentBadge status={b.paymentStatus} />
                     <span className="font-semibold tabular-nums">{formatMoney(b.totalDue)}</span>
@@ -161,7 +163,7 @@ export function RentalScreen({ id }: { id: string }) {
           <Section title={t(sale ? "rental.handover" : "rental.dates")}>
             <Card>
               {sale ? (
-                <p>{handover(b)}</p>
+                <p>{handover(b, t("rental.handoverAgreed"))}</p>
               ) : (
                 <>
                   <p>{period(b)}</p>

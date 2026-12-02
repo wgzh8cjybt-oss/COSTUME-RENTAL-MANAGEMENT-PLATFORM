@@ -288,8 +288,7 @@ describe("Mini App: «Купити» / «Забронювати» through the AP
     expect(await db().booking.count()).toBe(1);
     expect((await db().customer.findFirstOrThrow({ where: { telegramId: 777000222n } })).profileLastName).toBe("Шевченко");
 
-    // Nothing in the cart, or a purchase alone without its pickup time → validation errors.
+    // Nothing in the cart → a validation error. (A purchase alone without a pickup time is fine since D-090.)
     expect((await checkoutRoute.POST(req("/api/me/checkout", { ...body, idempotencyKey: randomUUID(), purchaseItems: [] }))).status).toBe(400);
-    expect((await checkoutRoute.POST(req("/api/me/checkout", { ...body, idempotencyKey: randomUUID(), handoverAt: undefined }))).status).toBe(400);
   });
 });

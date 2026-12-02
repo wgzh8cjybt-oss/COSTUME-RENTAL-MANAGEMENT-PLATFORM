@@ -42,8 +42,16 @@ export function CatalogScreen() {
   const filtered = Boolean(debouncedQ || category || inflatable);
   const load = query.reload;
 
+  // «Назад» in the catalog (owner 02.12.2026, D-091): out of a search or a filter back to the whole catalog.
+  const showAll = () => {
+    setQ("");
+    setDebouncedQ("");
+    setCategory(null);
+    setInflatable(false);
+  };
+
   return (
-    <Screen>
+    <Screen back={filtered} onBack={showAll} backLabel={t("catalog.backToAll")}>
       {/* Night sky of the owner's banners: stars, moon, the glowing mask and a castle (D-067). */}
       <div className="relative mb-4 overflow-hidden rounded-[28px] bg-[radial-gradient(120%_90%_at_85%_10%,#4c1d95_0%,#2a1065_45%,#140a35_100%)] p-5 text-white shadow-[0_18px_44px_-22px_#4c1d95]">
         <NightScene />

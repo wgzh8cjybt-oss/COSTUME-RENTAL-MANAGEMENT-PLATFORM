@@ -44,7 +44,10 @@ export const checkoutInput = z
     endDate: z.string().optional(),
     pickupAt: localDateTime.optional(),
     returnAt: localDateTime.optional(),
-    /** Purchases only, pickup: when the customer comes for them (Kyiv local time). */
+    /**
+     * Purchases only, pickup: when the customer comes for them (Kyiv local time). Optional: the Mini App asks no
+     * dates for a purchase (owner 02.12.2026, D-090) — staff agree the day and time with the pickup address.
+     */
     handoverAt: localDateTime.optional(),
     rentalItems: lines.default([]),
     purchaseItems: lines.default([]),
@@ -57,9 +60,6 @@ export const checkoutInput = z
   .superRefine((v, ctx) => {
     if (v.rentalItems.length === 0 && v.purchaseItems.length === 0) {
       ctx.addIssue({ code: "custom", message: "The cart is empty", path: ["rentalItems"] });
-    }
-    if (v.rentalItems.length === 0 && v.deliveryMethod === "PICKUP" && !v.handoverAt) {
-      ctx.addIssue({ code: "custom", message: "Choose when to pick the purchase up", path: ["handoverAt"] });
     }
     if (v.deliveryMethod === "NOVA_POSHTA" && !v.novaPoshta) {
       ctx.addIssue({ code: "custom", message: "Recipient data is required", path: ["novaPoshta"] });
@@ -85,7 +85,9 @@ function purchaseHandover(
     // Sent as soon as possible: the parcel arrives after the usual transit time.
     return { date: addDays(kyivDateOf(now), rules.outboundTransitDays), at: null };
   }
-  const at = kyivLocalToInstant(input.handoverAt!);
+  // No time chosen (D-090): from today, the exact time is agreed with the customer with the pickup address.
+  if (!input.handoverAt) return { date: kyivDateOf(now), at: null };
+  const at = kyivLocalToInstant(input.handoverAt);
   if (actor.type === "CUSTOMER" && !isPickupSlot(pickup, at)) {
     throw new DomainError("VALIDATION", "Choose a time from the pickup schedule", [{ path: "handoverAt", message: "PICKUP_SLOT_INVALID", code: "custom" }]);
   }

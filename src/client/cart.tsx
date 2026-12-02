@@ -42,6 +42,8 @@ type CartApi = CartState & {
   /** Rental alternatives: another size instead of an unavailable one. */
   replaceVariant(fromVariantId: string, to: Omit<CartItem, "quantity">): void;
   remove(variantId: string, mode: CartMode): void;
+  /** «Купити замість оренди» / «Орендувати замість купівлі» (owner 02.12.2026, D-091): same size and quantity. */
+  switchMode(variantId: string, from: CartMode): void;
   setPeriod(patch: Partial<CartPeriod>): void;
   clear(): void;
 };
@@ -105,12 +107,25 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     (variantId: string, mode: CartMode) => setState((s) => ({ ...s, items: s.items.filter((i) => !same(i, variantId, mode)) })),
     [],
   );
+  const switchMode = useCallback((variantId: string, from: CartMode) => {
+    const to: CartMode = from === "RENT" ? "BUY" : "RENT";
+    setState((s) => {
+      const moving = s.items.find((i) => same(i, variantId, from));
+      if (!moving) return s;
+      const rest = s.items.filter((i) => !same(i, variantId, from));
+      const there = rest.find((i) => same(i, variantId, to));
+      const items = there
+        ? rest.map((i) => (same(i, variantId, to) ? { ...i, quantity: Math.min(20, i.quantity + moving.quantity) } : i))
+        : s.items.map((i) => (same(i, variantId, from) ? { ...i, mode: to } : i));
+      return { ...s, items };
+    });
+  }, []);
   const setPeriod = useCallback((patch: Partial<CartPeriod>) => setState((s) => ({ ...s, period: { ...s.period, ...patch } })), []);
   const clear = useCallback(() => setState(EMPTY), []);
 
   const value = useMemo<CartApi>(
-    () => ({ ...state, ready, count: state.items.reduce((n, i) => n + i.quantity, 0), add, setQuantity, replaceVariant, remove, setPeriod, clear }),
-    [state, ready, add, setQuantity, replaceVariant, remove, setPeriod, clear],
+    () => ({ ...state, ready, count: state.items.reduce((n, i) => n + i.quantity, 0), add, setQuantity, replaceVariant, remove, switchMode, setPeriod, clear }),
+    [state, ready, add, setQuantity, replaceVariant, remove, switchMode, setPeriod, clear],
   );
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 }

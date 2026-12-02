@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { translate, type Locale, type MessageKey } from "@/i18n/dictionaries";
 import { CartProvider } from "./cart";
@@ -101,23 +101,48 @@ export function useApp(): AppApi {
   return ctx;
 }
 
-/** Shows Telegram's native back button on inner screens. */
-export function useTelegramBack(enabled: boolean) {
+/**
+ * Back (owner 02.12.2026, D-091): one stack for Telegram's native back button — the screen, then an open sheet
+ * on top of it; the top handler runs. Without a handler: the previous page, or `fallback` when the app was opened
+ * right on this page (a link from the bot), so «Назад» never does nothing.
+ */
+const backStack: Array<() => void> = [];
+let backInstalled = false;
+function syncBackButton() {
+  const back = getWebApp()?.BackButton;
+  if (!back) return;
+  if (backStack.length > 0) back.show();
+  else back.hide();
+}
+
+export function useGoBack(fallback = "/"): () => void {
   const router = useRouter();
-  const pathname = usePathname();
+  return useCallback(() => {
+    if (typeof window !== "undefined" && window.history.length > 1) router.back();
+    else router.push(fallback);
+  }, [router, fallback]);
+}
+
+export function useTelegramBack(enabled: boolean, handler?: () => void, fallback = "/") {
+  const goBack = useGoBack(fallback);
+  const latest = useRef<() => void>(goBack);
+  useEffect(() => {
+    latest.current = handler ?? goBack;
+  });
   useEffect(() => {
     const back = getWebApp()?.BackButton;
-    if (!back) return;
-    if (!enabled) {
-      back.hide();
-      return;
+    if (!back || !enabled) return;
+    if (!backInstalled) {
+      back.onClick(() => backStack.at(-1)?.());
+      backInstalled = true;
     }
-    const onClick = () => router.back();
-    back.onClick(onClick);
-    back.show();
+    const entry = () => latest.current();
+    backStack.push(entry);
+    syncBackButton();
     return () => {
-      back.offClick(onClick);
-      back.hide();
+      const i = backStack.lastIndexOf(entry);
+      if (i >= 0) backStack.splice(i, 1);
+      syncBackButton();
     };
-  }, [enabled, router, pathname]);
+  }, [enabled]);
 }

@@ -46,8 +46,11 @@ const STATUS_BUTTON: Record<string, string> = {
 };
 
 /** A purchase: the pickup time or the day the parcel arrives (D-066). */
-export function handover(b: { pickupAt: Date | null; startDate: Date }): string {
-  return b.pickupAt ? formatDateTime(b.pickupAt) : formatDate(dbDateToLocal(b.startDate));
+export function handover(b: { pickupAt: Date | null; startDate: Date; deliveryMethod?: string }): string {
+  if (b.pickupAt) return formatDateTime(b.pickupAt);
+  // A purchase without a chosen time (D-090): staff agree it with the customer, together with the address.
+  if (b.deliveryMethod === "PICKUP") return "час не обрано — узгодьте з клієнтом";
+  return formatDate(dbDateToLocal(b.startDate));
 }
 
 function statusButton(s: BookingStatus, b: { kind: string; deliveryMethod: string }): string {
@@ -63,6 +66,7 @@ export function period(b: { pickupAt: Date | null; returnAt: Date | null; startD
 
 export function bookingLine(b: {
   number: string; kind?: string; contactName: string; status: string; pickupAt: Date | null; returnAt: Date | null; startDate: Date; endDate: Date;
+  deliveryMethod?: string;
 }): string {
   if (b.kind === "SALE") {
     return `🛍 <b>${escapeHtml(b.number)}</b> · ${escapeHtml(b.contactName)}\nкупівля, отримання ${handover(b)} · ${uk(`status.${b.status}`)}`;

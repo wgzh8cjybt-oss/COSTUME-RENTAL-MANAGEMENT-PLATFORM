@@ -130,10 +130,11 @@ export function CartScreen() {
     Promise.all([get(period.startDate), get(hasRent ? period.endDate : null)]).then(([start, end]) => setSlots({ start, end }));
   }, [method, period.startDate, period.endDate, hasRent]);
 
-  // Rentals need the whole period; a purchase alone needs only its pickup time (or nothing for Nova Poshta).
+  // Rentals need the whole period. A purchase alone needs no dates (owner 02.12.2026, D-090): the day and time to
+  // pick it up are agreed with the customer together with the pickup address.
   const periodComplete = hasRent
     ? !!period.startDate && !!period.endDate && (method === "NOVA_POSHTA" || (!!period.pickupTime && !!period.returnTime))
-    : method === "NOVA_POSHTA" || (!!period.startDate && !!period.pickupTime);
+    : true;
 
   const rentalBody = useMemo(() => {
     if (!hasRent || !periodComplete) return null;
@@ -258,9 +259,7 @@ export function CartScreen() {
         ? method === "PICKUP"
           ? { pickupAt: `${period.startDate}T${period.pickupTime}`, returnAt: `${period.endDate}T${period.returnTime}` }
           : { startDate: period.startDate, endDate: period.endDate }
-        : method === "PICKUP"
-          ? { handoverAt: `${period.startDate}T${period.pickupTime}` }
-          : {}),
+        : {}),
       rentalItems: rentals.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
       purchaseItems: purchases.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
     };
@@ -340,7 +339,7 @@ export function CartScreen() {
 
   if (cart.ready && items.length === 0) {
     return (
-      <Screen title={t("cart.title")}>
+      <Screen title={t("cart.title")} back>
         <EmptyState title={t("cart.empty")} text={t("cart.emptyText")} action={<Link href="/"><Button>{t("cart.toCatalog")}</Button></Link>} />
       </Screen>
     );
@@ -350,7 +349,7 @@ export function CartScreen() {
   const purchaseProblem = new Map(purchaseCheck.state === "unavailable" ? purchaseCheck.lines.map((l) => [l.variantId, l]) : []);
 
   return (
-    <Screen title={t("cart.title")}>
+    <Screen title={t("cart.title")} back>
       <div className="space-y-5">
         <Section>
           <div className="space-y-2">
@@ -387,6 +386,17 @@ export function CartScreen() {
                     </button>
                   </div>
                   {problem && <p className="text-sm text-danger">{t(problem.salePrice === null ? "cart.rentOnly" : "cart.cannotBuy")}</p>}
+                  {/* Change the choice right here (owner 02.12.2026, D-091): rent ↔ buy, same size and quantity. */}
+                  {!buying && i.salePrice !== null && (
+                    <button type="button" className="text-sm font-semibold text-accent" onClick={() => { haptic("light"); cart.switchMode(i.variantId, "RENT"); }}>
+                      {t("cart.switchToBuy")} · {formatMoney(i.salePrice)}
+                    </button>
+                  )}
+                  {buying && !i.isAccessory && i.dayPrice > 0 && (
+                    <button type="button" className="text-sm font-semibold text-accent" onClick={() => { haptic("light"); cart.switchMode(i.variantId, "BUY"); }}>
+                      {t("cart.switchToRent")} · {formatMoney(i.dayPrice)} {t("common.perDay")}
+                    </button>
+                  )}
                 </Card>
               );
             })}
@@ -443,22 +453,7 @@ export function CartScreen() {
             {hasBuy && <p className="px-1 text-sm text-hint">{t("cart.withRental")}</p>}
           </Section>
         ) : method === "PICKUP" ? (
-          <Section title={t("cart.handover")}>
-            <p className="px-1 text-sm text-hint">{t("cart.handoverHint")}</p>
-            <RangeCalendar
-              single
-              start={period.startDate}
-              end={period.startDate}
-              minDate={kyivToday()}
-              isDayAllowed={(d) => settings.pickup.weekdays.includes(isoWeekday(d))}
-              availability={days}
-              onChange={(start) => cart.setPeriod({ startDate: start, endDate: start, ...(start !== period.startDate ? { pickupTime: null } : {}) })}
-              onMonthChange={loadMonth}
-            />
-            {period.startDate && (
-              <SlotPicker label={`${t("cart.handoverTime")} · ${formatDate(period.startDate)}`} slots={slots.start} value={period.pickupTime} onChange={(v) => cart.setPeriod({ pickupTime: v })} />
-            )}
-          </Section>
+          <Notice>{t("cart.purchasePickupLater")}</Notice>
         ) : (
           <Notice>{t("cart.npPurchase")}</Notice>
         )}
@@ -567,6 +562,7 @@ export function CartScreen() {
       <Sheet
         open={sheetOpen}
         title={t("cart.details")}
+        backLabel={t("cart.backToCart")}
         onClose={() => setSheetOpen(false)}
         footer={
           <>
@@ -582,6 +578,7 @@ export function CartScreen() {
       >
         <form id="checkout" onSubmit={onSubmit} className="space-y-5" noValidate>
           <p className="px-1 text-sm text-hint">{t(method === "NOVA_POSHTA" ? "cart.detailsHint" : "cart.detailsHintPickup")}</p>
+          <p className="px-1 text-sm text-hint">{t("cart.changeChoiceHint")}</p>
           <Section title={t("cart.contacts")}>
             <Card className="space-y-3">
               <div className="grid grid-cols-2 gap-3">

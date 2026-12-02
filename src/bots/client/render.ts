@@ -124,7 +124,10 @@ export async function renderClientNotification(
     vars.addressLine = pickup ? (address ? `\n📍 ${escapeHtml(address)}` : `\n${await botText(db, "addressLater", locale)}`) : "";
     vars.returnHow = fill(await botText(db, pickup ? (address || vars.address ? "returnPickup" : "returnPickupLater") : "returnNovaPoshta", locale), vars);
     // Purchase: when it is handed over (pickup time) or when the parcel arrives (D-066).
-    vars.handover = pickup && booking.pickupAt ? formatDateTime(booking.pickupAt) : formatDate(dbDateToLocal(booking.startDate));
+    // A purchase picked up without a chosen time (D-090): the time is agreed with the customer, no made-up date.
+    vars.handover = pickup
+      ? booking.pickupAt ? formatDateTime(booking.pickupAt) : await botText(db, "handoverAgreed", locale)
+      : formatDate(dbDateToLocal(booking.startDate));
     vars.sale = formatUAH(booking.saleAmount);
   }
 

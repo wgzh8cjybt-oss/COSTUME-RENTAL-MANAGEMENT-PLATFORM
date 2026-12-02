@@ -4,11 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { forwardRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { useApp, useTelegramBack } from "@/client/app-context";
+import { useApp, useGoBack, useTelegramBack } from "@/client/app-context";
 import { useCart } from "@/client/cart";
 import { haptic } from "@/client/telegram";
 import { BrandBar } from "./brand";
-import { IconAlert, IconBag, IconGrid, IconInfo, IconList, IconMask, IconMoon, IconSun, IconX } from "./icons";
+import { IconAlert, IconBag, IconChevronLeft, IconGrid, IconInfo, IconList, IconMask, IconMoon, IconSun, IconX } from "./icons";
 
 export function cx(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
@@ -305,9 +305,12 @@ export function TabBar() {
 }
 
 /** Panel sliding up from the bottom (checkout details, D-066). Closes on the backdrop, ✕ or Escape. */
-export function Sheet({ open, title, onClose, children, footer }: {
+export function Sheet({ open, title, onClose, children, footer, backLabel }: {
   open: boolean; title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode;
+  /** «‹ Назад до кошика» above the title (D-091); Telegram's back button closes the sheet either way. */
+  backLabel?: string;
 }) {
+  useTelegramBack(open, onClose);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -324,7 +327,12 @@ export function Sheet({ open, title, onClose, children, footer }: {
     <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-label={title}>
       <button type="button" className="absolute inset-0 bg-black/45" aria-label="✕" onClick={onClose} />
       <div className="sheet-up relative z-10 flex max-h-[92dvh] w-full max-w-xl flex-col rounded-t-[28px] bg-surface shadow-2xl">
-        <div className="flex items-center justify-between gap-3 px-4 pb-2 pt-4">
+        {backLabel && (
+          <div className="px-4 pt-3">
+            <BackLink label={backLabel} onClick={onClose} />
+          </div>
+        )}
+        <div className={cx("flex items-center justify-between gap-3 px-4 pb-2", backLabel ? "pt-0" : "pt-4")}>
           <h2 className="text-lg font-bold">{title}</h2>
           <button type="button" onClick={onClose} className="rounded-full p-2 text-hint" aria-label="✕">
             <IconX />
@@ -376,20 +384,36 @@ export function useBrandName(): string {
  * Screen shell: the brand line on top (mask logo + name in the corner, «день / ніч» switch, D-067), the
  * title, optional back (Telegram BackButton inside Telegram), tab bar.
  */
-export function Screen({ title, back, children, tabs = true }: { title?: string; back?: boolean; children: React.ReactNode; tabs?: boolean }) {
-  const { inTelegram } = useApp();
+/** «‹ Назад» on the screen itself (owner 02.12.2026, D-091) — next to Telegram's own back button in the header. */
+export function BackLink({ label, onClick }: { label?: string; onClick: () => void }) {
+  const { t } = useApp();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        haptic("light");
+        onClick();
+      }}
+      className="-ml-1.5 mb-2 inline-flex min-h-10 items-center gap-0.5 rounded-full pr-3 text-[15px] font-semibold text-accent active:opacity-70"
+    >
+      <IconChevronLeft className="h-5 w-5" />
+      {label ?? t("common.back")}
+    </button>
+  );
+}
+
+export function Screen({ title, back, backLabel, onBack, backHref = "/", children, tabs = true }: {
+  title?: string; back?: boolean; backLabel?: string; onBack?: () => void; backHref?: string; children: React.ReactNode; tabs?: boolean;
+}) {
   const brand = useBrandName();
-  useTelegramBack(Boolean(back));
+  const goBack = useGoBack(backHref);
+  useTelegramBack(Boolean(back), onBack, backHref);
   return (
     <div className={cx("mx-auto min-h-dvh max-w-xl bg-surface px-4 pt-3", tabs ? "pb-28" : "pb-6")}>
       <BrandBar name={brand} right={<ThemeToggle />} />
+      {back && <BackLink label={backLabel} onClick={onBack ?? goBack} />}
       {title && (
         <header className="mb-4 flex items-center gap-2">
-          {back && !inTelegram && (
-            <button type="button" onClick={() => history.back()} className="-ml-2 rounded-full p-2 text-accent" aria-label="Back">
-              <span aria-hidden="true">‹</span>
-            </button>
-          )}
           <h1 className="font-display text-[24px] font-bold leading-tight">{title}</h1>
         </header>
       )}
