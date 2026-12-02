@@ -29,6 +29,8 @@ export const Template = {
   RETURN_EXPECTED: "return.expected",
   RETURN_RECEIVED: "return.received",
   DEPOSIT_REFUNDED: "deposit.refunded",
+  /** Part or all of the «завдаток» kept after the check (damage), with the reason (D-096). */
+  DEPOSIT_WITHHELD: "deposit.withheld",
   OVERDUE: "booking.overdue",
   HOLD_EXPIRED: "booking.hold_expired",
   PICKUP_DETAILS_CHANGED: "pickup.details_changed",
@@ -48,6 +50,8 @@ export const Template = {
   ADMIN_GROUP_STATUS: "admin.group_status",
   /** A hand-over / shipment check found a wrong costume, TTN or recipient (D-092): owners only. */
   ADMIN_CONTROL_FAILED: "admin.control_failed",
+  /** The return check is done (D-096): return the «завдаток», or keep it for damage — owners only. */
+  ADMIN_DEPOSIT_DECISION: "admin.deposit_decision",
   /** Broadcast message; text and buttons come from the Broadcast row (stage 6C). */
   BROADCAST: "broadcast",
 } as const;

@@ -16,6 +16,7 @@ import { cancelWaybillViaApi, createWaybillViaApi, npPrintLink } from "./nova-po
 import { getSettings } from "./settings";
 import { buildWaybillDraft, WAYBILL_DRAFT_SELECT } from "./waybill-draft";
 import { confirmHandover, getHandoverPlan, listBookingChecks } from "./handover-control";
+import { depositVerdict } from "./deposit-after-check";
 import { novaPoshtaApiStatus } from "@/server/integrations/nova-poshta/status";
 
 /**
@@ -53,6 +54,10 @@ export async function getPanelBooking(actor: Actor, bookingId: string) {
       transitions: PANEL_TRANSITIONS.filter(
         (s) => s !== status && (sale || s !== "COMPLETED") && canTransition(status, s, b.deliveryMethod, b.kind) && !isControlledTransition(b, s),
       ),
+      /** After the return check (D-096): return the «завдаток» if all is fine, keep it for damage — finance only. */
+      depositDecision: !sale && (status === "COMPLETED" || status === "INSPECTION") && hasPermission(actor, Permission.FINANCE) && balances.depositHeld > 0
+        ? await depositVerdict(getPrisma(), b.id)
+        : null,
       /** The hand-over / shipment check (D-092): which pieces, the TTN and the recipient to compare with. */
       handover: hasPermission(actor, Permission.BOOKINGS_MANAGE) ? await getHandoverPlan(b.id) : null,
       canCancel: canTransition(status, "CANCELLED", b.deliveryMethod, b.kind),

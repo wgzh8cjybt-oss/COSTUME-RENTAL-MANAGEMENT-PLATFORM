@@ -95,6 +95,7 @@ export async function renderClientNotification(
     amount: typeof payload.amount === "number" ? formatUAH(payload.amount) : undefined,
     address: typeof payload.address === "string" ? escapeHtml(payload.address) : undefined,
     text: typeof payload.text === "string" ? escapeHtml(payload.text) : undefined,
+    reason: typeof payload.reason === "string" ? escapeHtml(payload.reason) : undefined,
   };
 
   if (booking) {

@@ -19,6 +19,7 @@ const LABELS: Record<string, { uk: string; ru: string }> = {
   "return.expected": { uk: "Очікуємо повернення", ru: "Ожидаем возврат" },
   "return.received": { uk: "Костюм повернено", ru: "Костюм возвращён" },
   "deposit.refunded": { uk: "Завдаток повернено", ru: "Задаток возвращён" },
+  "deposit.withheld": { uk: "Завдаток утримано", ru: "Задаток удержан" },
   "booking.overdue": { uk: "Прострочення повернення", ru: "Просрочка возврата" },
   "pickup.details_changed": { uk: "Змінено адресу видачі", ru: "Изменён адрес выдачи" },
   "support.reply": { uk: "Відповідь менеджера", ru: "Ответ менеджера" },

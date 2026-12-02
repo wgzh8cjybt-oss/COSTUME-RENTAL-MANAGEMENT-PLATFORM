@@ -530,6 +530,7 @@ export function CartScreen() {
                   <Row label={t("cart.restOnReceipt")} value={formatMoney(grandTotal - prepaymentNow)} />
                 </>
               )}
+              {hasRent && (rentalQuote?.depositAmount ?? 0) > 0 && <p className="mt-2 text-sm">{t("cart.depositNote")}</p>}
               <p className="mt-1 text-xs text-hint">{t("cart.estimateNote")}</p>
             </div>
           </Card>

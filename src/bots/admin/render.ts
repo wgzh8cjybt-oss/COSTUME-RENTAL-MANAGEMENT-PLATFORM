@@ -51,6 +51,22 @@ export async function renderAdminNotification(
         text: `❌ ${p.kind === "SALE" ? "Замовлення на купівлю" : "Бронювання"} <b>${str(p.number)}</b> скасовано.\nПричина: ${str(p.reason) || "—"}`,
         replyMarkup: n.bookingId ? openButton(n.bookingId) : undefined,
       };
+    case "admin.deposit_decision": {
+      // The return check is done (D-096): return the deposit if all is fine, keep it for damage.
+      const reasons = (Array.isArray(p.reasons) ? p.reasons : []).filter((r): r is string => typeof r === "string");
+      const amount = typeof p.amount === "number" ? formatUAH(p.amount) : "";
+      return {
+        text: p.damaged
+          ? [
+              `⚠️ <b>${str(p.number)}</b>: костюм перевірено — є пошкодження:`,
+              ...reasons.map((r) => `• ${escapeHtml(r)}`),
+              "",
+              `Завдаток ${amount} не повертається — утримайте його в замовленні («✋ Утримати»). Клієнт отримає суму й причину.`,
+            ].join("\n")
+          : `✅ <b>${str(p.number)}</b>: костюм перевірено — все гаразд.\nПоверніть клієнту завдаток ${amount} («💸 Повернути завдаток»).`,
+        replyMarkup: n.bookingId ? openButton(n.bookingId) : undefined,
+      };
+    }
     case "admin.control_failed": {
       // A hand-over / shipment check did not match (D-092): the owner sees what and who.
       const problems = (Array.isArray(p.problems) ? p.problems : []) as HandoverProblem[];

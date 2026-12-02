@@ -11,8 +11,8 @@ type Texts = Record<Locale, string>;
 
 export const NOTIFICATION_TEXTS = {
   "booking.confirmed": {
-    uk: "✅ Бронювання <b>{number}</b> підтверджено!\n\n🗓 {period}\n📦 {method}{addressLine}\n🎭 Оренда: {rent}\n🔒 Завдаток: {deposit}\n💳 Разом: <b>{total}</b>{prepaymentLine}\n\nОплата: {payment}.{holdLine}\nУсі деталі — у розділі «Мої оренди».",
-    ru: "✅ Бронирование <b>{number}</b> подтверждено!\n\n🗓 {period}\n📦 {method}{addressLine}\n🎭 Аренда: {rent}\n🔒 Задаток: {deposit}\n💳 Итого: <b>{total}</b>{prepaymentLine}\n\nОплата: {payment}.{holdLine}\nВсе детали — в разделе «Мои аренды».",
+    uk: "✅ Бронювання <b>{number}</b> підтверджено!\n\n🗓 {period}\n📦 {method}{addressLine}\n🎭 Оренда: {rent}\n🔒 Завдаток: {deposit} — повернемо після перевірки костюма\n💳 Разом: <b>{total}</b>{prepaymentLine}\n\nОплата: {payment}.{holdLine}\nУсі деталі — у розділі «Мої оренди».",
+    ru: "✅ Бронирование <b>{number}</b> подтверждено!\n\n🗓 {period}\n📦 {method}{addressLine}\n🎭 Аренда: {rent}\n🔒 Задаток: {deposit} — вернём после проверки костюма\n💳 Итого: <b>{total}</b>{prepaymentLine}\n\nОплата: {payment}.{holdLine}\nВсе детали — в разделе «Мои аренды».",
   },
   "booking.cancelled": {
     uk: "Бронювання <b>{number}</b> скасовано. Якщо це помилка — напишіть нам тут.",
@@ -77,6 +77,10 @@ export const NOTIFICATION_TEXTS = {
   "deposit.refunded": {
     uk: "💸 Повернули завдаток {amount} за бронюванням <b>{number}</b>. Чекаємо вас знову! 🎭",
     ru: "💸 Вернули задаток {amount} по бронированию <b>{number}</b>. Ждём вас снова! 🎭",
+  },
+  "deposit.withheld": {
+    uk: "✋ Завдаток за бронюванням <b>{number}</b>: після перевірки костюма утримано {amount}.\nПричина: {reason}\nЯкщо маєте питання — напишіть нам у «Підтримку».",
+    ru: "✋ Задаток по бронированию <b>{number}</b>: после проверки костюма удержано {amount}.\nПричина: {reason}\nЕсли есть вопросы — напишите нам в «Поддержку».",
   },
   "booking.overdue": {
     uk: "⚠️ Термін повернення за бронюванням <b>{number}</b> минув ({deadline}). Будь ласка, поверніть костюм якнайшвидше або напишіть нам тут.",

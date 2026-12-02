@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { renderClientNotification } from "@/bots/client/render";
 import { dictionaries } from "@/i18n/dictionaries";
-import { EXAMPLE_TERMS, fillExampleTerms, rewordExampleTerms, setPublicText } from "@/server/services/texts";
+import { EARLIER_EXAMPLE_TERMS, EXAMPLE_TERMS, fillExampleTerms, rewordExampleTerms, setPublicText } from "@/server/services/texts";
 import { getPublicSettings } from "@/server/services/storefront";
 import { book, configure, db, makeCostume, makeCustomer, makeOwner, pickupBooking, resetDb } from "./helpers";
 
@@ -36,10 +36,7 @@ describe("one concept: «Завдаток» (D-087)", () => {
     const owner = await makeOwner();
     await fillExampleTerms();
     // As the first example was written (D-081), before «завдаток».
-    await db().textEntry.update({
-      where: { key_locale: { key: "terms.deposit", locale: "uk" } },
-      data: { value: EXAMPLE_TERMS["terms.deposit"].replace("• Завдаток — гарантія", "• Застава — гарантія").replace("Його розмір", "Її розмір").replace("повертаємо завдаток.", "повертаємо заставу.").replace("частину завдатку", "частину застави") },
-    });
+    await db().textEntry.update({ where: { key_locale: { key: "terms.deposit", locale: "uk" } }, data: { value: EARLIER_EXAMPLE_TERMS[0]!["terms.deposit"] } });
     await setPublicText(owner, { key: "terms.rental", value: "Застава — 50% вартості костюма." }); // the owner's own words
 
     expect(await rewordExampleTerms()).toEqual({ reworded: ["terms.deposit"], kept: ["terms.rental"] });

@@ -149,6 +149,7 @@ export function CostumeScreen({ slug }: { slug: string }) {
               <p className="text-sm text-hint">{formatMoney(variant.extraDayPrice)} — {t("costume.extraDay")}</p>
             )}
             <p className="text-sm text-hint">{t("common.deposit")}: {formatMoney(variant?.deposit ?? product.deposit)}</p>
+            {(variant?.deposit ?? product.deposit) > 0 && <p className="text-xs text-hint">{t("costume.depositNote")}</p>}
             {product.prepayment > 0 && <p className="text-sm text-hint">{t("costume.prepayment")}: {formatMoney(product.prepayment)}</p>}
             {product.minDays && <p className="text-sm text-hint">{t("costume.minDays")}: {product.minDays}</p>}
           </>

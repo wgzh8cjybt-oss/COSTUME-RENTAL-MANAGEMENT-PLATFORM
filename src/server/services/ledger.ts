@@ -328,6 +328,12 @@ export async function withholdDeposit(actor: Actor, raw: z.input<typeof withhold
       });
     }
     return { type: "DEPOSIT_WITHHOLD", amount: input.amount, reason: input.reason, comment: input.comment };
+  }, async ({ tx, booking, entryId }) => {
+    // The terms promise it (D-081, D-096): the customer learns the amount and the reason.
+    await notifyCustomer(tx, {
+      customerId: booking.customerId, bookingId: booking.id, template: Template.DEPOSIT_WITHHELD,
+      eventKey: entryId, payload: { number: booking.number, amount: input.amount, reason: input.reason },
+    });
   });
 }
 

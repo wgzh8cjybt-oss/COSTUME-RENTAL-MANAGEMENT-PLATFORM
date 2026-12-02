@@ -122,6 +122,8 @@ export type PanelBooking = {
     suggested: { prepayment: number; payment: number; deposit: number; depositHeld: number };
     /** The hand-over / shipment check (D-092); null when it is not the moment or not allowed. */
     handover: HandoverPlan | null;
+    /** After the return check (D-096): what to do with the «завдаток». */
+    depositDecision: { held: number; damaged: boolean; reasons: string[] } | null;
   };
   /** Checks of this order (D-092): the confirmation and any failed tries. */
   checks: CheckRow[];
@@ -329,6 +331,54 @@ function HandoverForm({ plan, bookingId, onChange }: { plan: HandoverPlan; booki
   );
 }
 
+/**
+ * «Завдаток після перевірки» (owner 02.12.2026, D-096): the costume is checked — return the deposit if all is fine,
+ * keep it if something is damaged. One tap for the usual case; another amount — in «Гроші» below.
+ */
+function DepositDecision({ decision, busy, onSubmit }: {
+  decision: { held: number; damaged: boolean; reasons: string[] }; busy: boolean; onSubmit: (b: Record<string, unknown>, ok: string) => Promise<boolean>;
+}) {
+  const [method, setMethod] = useState("CASH");
+  const [key] = useState(newKey);
+  const amount = formatMoney(decision.held);
+  return (
+    <Section title="Завдаток після перевірки">
+      <Card className={cx("space-y-3", decision.damaged ? "ring-2 ring-danger/40" : "ring-2 ring-ok/40")}>
+        {decision.damaged ? (
+          <>
+            <p className="font-semibold text-danger">⚠️ Є пошкодження — завдаток {amount} не повертається</p>
+            {decision.reasons.map((r, i) => <p key={i} className="text-sm">• {r}</p>)}
+            <Button
+              variant="danger"
+              block
+              disabled={busy}
+              onClick={async () => {
+                if (!(await confirmDialog(`Утримати завдаток ${amount}? Клієнт отримає суму й причину.`))) return;
+                await onSubmit({ type: "depositWithhold", amount: decision.held, reason: decision.reasons.join("; ").slice(0, 500), idempotencyKey: key }, `Завдаток ${amount} утримано, клієнт отримав причину.`);
+              }}
+            >
+              ✋ Утримати завдаток {amount}
+            </Button>
+            <p className="text-xs text-hint">Утримати частину чи все ж повернути — у «Гроші» нижче.</p>
+          </>
+        ) : (
+          <>
+            <p className="font-semibold text-ok">✅ Костюм у порядку — поверніть завдаток {amount}</p>
+            <div className="flex flex-wrap gap-2">
+              {[["CASH", "Готівка"], ["CARD_TRANSFER", "Переказ на карту"], ["OTHER", "Інше"]].map(([v, l]) => (
+                <Chip key={v} active={method === v} onClick={() => setMethod(v!)}>{l}</Chip>
+              ))}
+            </div>
+            <Button block disabled={busy} onClick={() => onSubmit({ type: "depositRefund", amount: decision.held, method, idempotencyKey: key }, `Завдаток ${amount} повернено, клієнт отримав повідомлення.`)}>
+              💸 Повернути завдаток {amount}
+            </Button>
+          </>
+        )}
+      </Card>
+    </Section>
+  );
+}
+
 /** Who handed the order over or sent it and when (the confirmation), and the tries that did not match (D-092). */
 function ChecksHistory({ checks }: { checks: CheckRow[] }) {
   if (checks.length === 0) return null;
@@ -408,6 +458,7 @@ export function OrderActions({ data, onChange }: { data: PanelBooking; onChange:
         </Section>
       )}
       <ChecksHistory checks={data.checks ?? []} />
+      {a.depositDecision && <DepositDecision decision={a.depositDecision} busy={busy} onSubmit={act} />}
       {a.inspect.map((u) => <InspectForm key={u.unitId} unit={u} busy={busy} onSubmit={(body) => act({ type: "inspect", unitId: u.unitId, ...body }, `Огляд ${u.inventoryNumber} збережено.`)} />)}
       {data.waybillDraft && <TtnCardPanel data={data} onChange={onChange} />}
       {a.money && <MoneyForm data={data} busy={busy} onSubmit={act} />}

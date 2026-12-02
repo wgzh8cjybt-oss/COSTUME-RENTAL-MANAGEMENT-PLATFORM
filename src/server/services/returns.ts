@@ -5,8 +5,10 @@ import { actorId, type Actor } from "@/server/auth/actor";
 import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
 import { audit } from "./audit";
+import { depositVerdict } from "./deposit-after-check";
 import { markDamagedInTx, retireUnitInTx, startMaintenanceInTx } from "./inventory";
 import { lockBooking } from "./ledger";
+import { notifyStaff, Template } from "./notifications";
 import { transitionInTx } from "./booking/lifecycle";
 import { setUnitState } from "./unit-state";
 import { parseInput } from "@/server/validation";
@@ -120,6 +122,14 @@ export async function inspectUnit(actor: Actor, raw: z.input<typeof inspectUnitI
     if (inspected === unitIds.length) {
       await transitionInTx(tx, actor, { bookingId: booking.id, to: "COMPLETED", at: now });
       completed = true;
+      // The deposit after the check (D-096): all fine → return it; damage → keep it. Owners decide, by hand.
+      const verdict = await depositVerdict(tx, booking.id);
+      if (verdict.held > 0) {
+        await notifyStaff(tx, {
+          bookingId: booking.id, template: Template.ADMIN_DEPOSIT_DECISION, eventKey: booking.id, roles: ["OWNER"],
+          payload: { number: booking.number, amount: verdict.held, damaged: verdict.damaged, reasons: verdict.reasons },
+        });
+      }
     }
     return { inspectionId: inspection.id, completed };
   });

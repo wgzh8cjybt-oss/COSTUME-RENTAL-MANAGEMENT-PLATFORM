@@ -51,37 +51,70 @@ export async function setPublicText(actor: Actor, raw: { key: string; value: str
   return setText(actor, { key: raw.key, locale: "uk", value: raw.value });
 }
 
+const RETURN_TERMS = [
+  "• Поверніть костюм не пізніше дати, вказаної в бронюванні, — бот нагадає заздалегідь.",
+  "• Самовивіз: поверніть костюм за адресою видачі в узгоджений час.",
+  "• Нова Пошта: здайте посилку у відділенні не пізніше останнього дня оренди — ТТН для повернення надішлемо в боті.",
+  "• Поверніть костюм у повній комплектації, як отримали.",
+  "• Не встигаєте вчасно? Напишіть нам заздалегідь — домовимося.",
+].join("\n");
+const DELIVERY_TERMS = [
+  "• Самовивіз — за адресою та в час, які ви обираєте при оформленні.",
+  "• Нова Пошта — у відділення або поштомат по всій Україні. Відправляємо заздалегідь, щоб костюм прийшов до початку оренди; номер ТТН надійде в бот.",
+  "• Вартість доставки — за тарифами Нової Пошти. Можлива оплата при отриманні (післяплата).",
+].join("\n");
+const RENTAL_TERMS = (price: string, pay: string) => [
+  `• Ціна за добу та ${price} вказані в картці костюма, підсумок — у кошику перед оформленням.`,
+  "• Бронювання підтверджується одразу, якщо костюм вільний на ваші дати: за вами закріплюється конкретний костюм.",
+  "• Термін оренди — з дати отримання до дати повернення, які ви обираєте при оформленні.",
+  pay,
+  "• Плани змінилися? Напишіть нам у «Підтримку» — допоможемо змінити дати або скасувати бронювання.",
+].join("\n");
+
 /**
  * Example terms (owner 01.12.2026: «пропиши условия, хотя бы пример условий», D-081): how the service works,
  * without amounts, deadlines or penalties nobody set — prices and deposits are in each costume card. The
- * owner reads and edits them in the panel («Налаштування» → «Умови для клієнтів»).
+ * owner reads and edits them in the panel («Налаштування» → «Умови для клієнтів»). The deposit as the owner put it
+ * on 02.12.2026 (D-096): paid with the rent at once, returned after the check, kept if the costume is damaged.
  */
 export const EXAMPLE_TERMS: Record<PublicTextKey, string> = {
-  "terms.rental": [
-    "• Ціна за добу та завдаток вказані в картці костюма, підсумок — у кошику перед оформленням.",
-    "• Бронювання підтверджується одразу, якщо костюм вільний на ваші дати: за вами закріплюється конкретний костюм.",
-    "• Термін оренди — з дати отримання до дати повернення, які ви обираєте при оформленні.",
-    "• Оплату оренди та завдаток вносите до отримання костюма — як саме, підкажемо в чаті.",
-    "• Плани змінилися? Напишіть нам у «Підтримку» — допоможемо змінити дати або скасувати бронювання.",
-  ].join("\n"),
-  "terms.return": [
-    "• Поверніть костюм не пізніше дати, вказаної в бронюванні, — бот нагадає заздалегідь.",
-    "• Самовивіз: поверніть костюм за адресою видачі в узгоджений час.",
-    "• Нова Пошта: здайте посилку у відділенні не пізніше останнього дня оренди — ТТН для повернення надішлемо в боті.",
-    "• Поверніть костюм у повній комплектації, як отримали.",
-    "• Не встигаєте вчасно? Напишіть нам заздалегідь — домовимося.",
-  ].join("\n"),
+  "terms.rental": RENTAL_TERMS("завдаток", "• Оренду й завдаток сплачуєте разом, одразу — як саме, підкажемо в чаті."),
+  "terms.return": RETURN_TERMS,
   "terms.deposit": [
     "• Завдаток — гарантія збереження костюма, а не оплата оренди. Його розмір вказано в картці костюма.",
-    "• Після повернення ми перевіряємо комплектність і стан костюма та повертаємо завдаток.",
-    "• Якщо костюм пошкоджено, сильно забруднено або бракує деталей, частину завдатку можемо утримати на ремонт, чистку чи заміну — суму й причину повідомимо.",
+    "• Завдаток сплачуєте разом з орендою, одразу.",
+    "• Після повернення ми перевіряємо комплектність і стан костюма. Якщо все гаразд — повертаємо завдаток повністю.",
+    "• Якщо костюм пошкоджено або бракує деталей, завдаток не повертається — повністю або частково, на ремонт чи заміну; суму й причину повідомимо.",
   ].join("\n"),
-  "terms.delivery": [
-    "• Самовивіз — за адресою та в час, які ви обираєте при оформленні.",
-    "• Нова Пошта — у відділення або поштомат по всій Україні. Відправляємо заздалегідь, щоб костюм прийшов до початку оренди; номер ТТН надійде в бот.",
-    "• Вартість доставки — за тарифами Нової Пошти. Можлива оплата при отриманні (післяплата).",
-  ].join("\n"),
+  "terms.delivery": DELIVERY_TERMS,
 };
+
+/**
+ * Earlier example texts, kept only to recognise an untouched example in the database: the first one with «застава»
+ * (D-081) and the «завдаток» wording of D-087.
+ */
+export const EARLIER_EXAMPLE_TERMS: Array<Record<PublicTextKey, string>> = [
+  {
+    "terms.rental": RENTAL_TERMS("застава", "• Оплату оренди та заставу вносите до отримання костюма — як саме, підкажемо в чаті."),
+    "terms.return": RETURN_TERMS,
+    "terms.deposit": [
+      "• Застава — гарантія збереження костюма, а не оплата оренди. Її розмір вказано в картці костюма.",
+      "• Після повернення ми перевіряємо комплектність і стан костюма та повертаємо заставу.",
+      "• Якщо костюм пошкоджено, сильно забруднено або бракує деталей, частину застави можемо утримати на ремонт, чистку чи заміну — суму й причину повідомимо.",
+    ].join("\n"),
+    "terms.delivery": DELIVERY_TERMS,
+  },
+  {
+    "terms.rental": RENTAL_TERMS("завдаток", "• Оплату оренди та завдаток вносите до отримання костюма — як саме, підкажемо в чаті."),
+    "terms.return": RETURN_TERMS,
+    "terms.deposit": [
+      "• Завдаток — гарантія збереження костюма, а не оплата оренди. Його розмір вказано в картці костюма.",
+      "• Після повернення ми перевіряємо комплектність і стан костюма та повертаємо завдаток.",
+      "• Якщо костюм пошкоджено, сильно забруднено або бракує деталей, частину завдатку можемо утримати на ремонт, чистку чи заміну — суму й причину повідомимо.",
+    ].join("\n"),
+    "terms.delivery": DELIVERY_TERMS,
+  },
+];
 
 const EXAMPLE_MARKER = "texts.example_terms";
 
@@ -98,42 +131,29 @@ export async function fillExampleTerms(): Promise<{ filled: PublicTextKey[] }> {
   });
 }
 
-/**
- * The example terms as first written (D-081), with «застава». Owner 01.12.2026 (D-087): «Або застава, або завдаток.
- * У нас что-то одно. Я предлагаю завдаток» — kept only to recognise an untouched example in the database.
- */
-const EXAMPLE_TERMS_WITH_ZASTAVA: Partial<Record<PublicTextKey, string>> = {
-  "terms.rental": EXAMPLE_TERMS["terms.rental"]
-    .replace("Ціна за добу та завдаток вказані", "Ціна за добу та застава вказані")
-    .replace("Оплату оренди та завдаток вносите", "Оплату оренди та заставу вносите"),
-  "terms.deposit": [
-    "• Застава — гарантія збереження костюма, а не оплата оренди. Її розмір вказано в картці костюма.",
-    "• Після повернення ми перевіряємо комплектність і стан костюма та повертаємо заставу.",
-    "• Якщо костюм пошкоджено, сильно забруднено або бракує деталей, частину застави можемо утримати на ремонт, чистку чи заміну — суму й причину повідомимо.",
-  ].join("\n"),
-};
-
-const ZAVDATOK_MARKER = "texts.example_terms_zavdatok";
+const REWORD_MARKER = "texts.example_terms_v3";
 
 /**
- * Once per database (D-087): an example text nobody edited gets the «завдаток» wording. A text the owner wrote
- * stays as written — `kept` lists the ones that still say «застав…» so the log shows what to look at.
+ * Once per database (D-087, D-096): an example text nobody edited (any earlier wording) gets the current wording.
+ * A text the owner wrote stays as written — `kept` lists the ones that still say «застав…» so the log shows what to
+ * look at.
  */
 export async function rewordExampleTerms(): Promise<{ reworded: PublicTextKey[]; kept: PublicTextKey[] }> {
   return getPrisma().$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('example-terms'))`;
-    if (await tx.auditLog.findFirst({ where: { action: ZAVDATOK_MARKER }, select: { id: true } })) return { reworded: [], kept: [] };
+    if (await tx.auditLog.findFirst({ where: { action: REWORD_MARKER }, select: { id: true } })) return { reworded: [], kept: [] };
     const rows = await tx.textEntry.findMany({ where: { key: { in: [...PUBLIC_TEXT_KEYS] }, locale: "uk" } });
     const reworded: PublicTextKey[] = [];
     const kept: PublicTextKey[] = [];
     for (const row of rows) {
       const key = row.key as PublicTextKey;
-      if (EXAMPLE_TERMS_WITH_ZASTAVA[key] === row.value) {
+      const untouched = EARLIER_EXAMPLE_TERMS.some((earlier) => earlier[key] === row.value);
+      if (untouched && row.value !== EXAMPLE_TERMS[key]) {
         await tx.textEntry.update({ where: { key_locale: { key, locale: "uk" } }, data: { value: EXAMPLE_TERMS[key] } });
         reworded.push(key);
-      } else if (/застав/i.test(row.value)) kept.push(key);
+      } else if (!untouched && /застав/i.test(row.value)) kept.push(key);
     }
-    await audit(tx, SYSTEM_ACTOR, ZAVDATOK_MARKER, null, { reworded, kept, reason: "owner 01.12.2026: одне поняття — завдаток" });
+    await audit(tx, SYSTEM_ACTOR, REWORD_MARKER, null, { reworded, kept, reason: "owner 01–02.12.2026: завдаток — разом з орендою, повертається після перевірки" });
     return { reworded, kept };
   });
 }
