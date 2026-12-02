@@ -61,8 +61,8 @@ class Ui {
     await this.safe(() => this.api.sendMessage(this.chatId, text, markup ? { reply_markup: markup } : {}));
   }
   /** Like send, but a failure is thrown: the caller must know the message did not arrive (the staff welcome). */
-  async sendStrict(text: string) {
-    await this.api.sendMessage(this.chatId, text);
+  async sendStrict(text: string, markup?: ReplyMarkup) {
+    await this.api.sendMessage(this.chatId, text, markup ? { reply_markup: markup } : {});
   }
   /** Replaces the message the button belongs to (falls back to a new message). */
   async show(text: string, markup?: ReplyMarkup) {
@@ -220,7 +220,10 @@ async function loginFlow(update: TelegramUpdate, ui: Ui, telegramId: number) {
   const text = msg.text?.trim() ?? "";
   // A person the owner added by Telegram username writes for the first time: the welcome with the position, the
   // login and a new password, once (D-089). Telegram does not let a bot write first.
-  if (msg.from && (await welcomeNewStaff(msg.from, (welcome) => ui.sendStrict(welcome)))) {
+  // The welcome also opens the panel: the person can log in there with the same login and password.
+  const panel = miniAppUrl("/admin");
+  const panelButton: ReplyMarkup | undefined = panel ? { inline_keyboard: [[{ text: "📱 Відкрити панель", web_app: { url: panel } }]] } : undefined;
+  if (msg.from && (await welcomeNewStaff(msg.from, (welcome) => ui.sendStrict(welcome, panelButton)))) {
     await setState(ui.chatId, { step: "login" });
     await ui.send("Введіть логін:");
     return;

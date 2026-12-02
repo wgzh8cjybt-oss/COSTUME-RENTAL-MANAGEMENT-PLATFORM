@@ -53,8 +53,13 @@ describe("team: username, position, welcome with the login and password (D-089)"
     await run(text("/start", 710000099, "stranger_1"));
     expect(tg.lastText()).toContain("Вхід для співробітників");
 
+    process.env.APP_BASE_URL = "https://example.test";
     await run(text("/start", MAX_TG, "Maksym_Koval"));
+    delete process.env.APP_BASE_URL;
     const welcome = tg.texts().find((t) => t.includes("Вітаємо в нашій команді"))!;
+    // The welcome opens the panel too (the person can log in there).
+    const welcomeCall = tg.calls.find((c) => c.method === "sendMessage" && String(c.body.text).includes("Вітаємо в нашій команді"))!;
+    expect(JSON.stringify(welcomeCall.body.reply_markup)).toContain("https://example.test/admin");
     expect(welcome).toContain("Коваль Максим");
     expect(welcome).toContain("Вас обрано на посаду: <b>Менеджер з видачі</b>");
     expect(welcome).toContain("Логін: <code>kovalmaksym</code>");

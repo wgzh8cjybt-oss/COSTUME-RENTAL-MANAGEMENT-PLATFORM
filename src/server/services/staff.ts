@@ -217,7 +217,7 @@ export function staffWelcomeText(staff: { name: string; position: string | null;
     `Логін: <code>${escapeHtml(staff.login)}</code>`,
     `Пароль: <code>${escapeHtml(password)}</code>`,
     "",
-    "Введіть їх нижче: спочатку логін, потім пароль. Нікому їх не пересилайте.",
+    "Введіть їх нижче: спочатку логін, потім пароль (або в панелі — кнопка «📱 Відкрити панель»). Нікому їх не пересилайте.",
   ].join("\n");
 }
 

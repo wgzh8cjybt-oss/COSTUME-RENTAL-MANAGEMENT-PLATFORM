@@ -46,11 +46,12 @@ describe("hand-over control (D-092)", () => {
 
     const panel = await getPanelBooking(worker, bookingId);
     expect(panel.actions.transitions).not.toContain("RENTAL_ACTIVE");
-    expect(panel.actions.handover).toMatchObject({ kind: "HANDOVER", target: "RENTAL_ACTIVE", pieces: [{ inventoryNumber: number }] });
+    expect(panel.actions.handover).toMatchObject({ kind: "HANDOVER", target: "RENTAL_ACTIVE", pieces: [{ inventoryNumber: number }], customer: expect.any(String) });
     await expectDomainError(performPanelAction(worker, bookingId, { type: "status", to: "RENTAL_ACTIVE" }), "CONTROL_REQUIRED");
 
     // The wrong costume: nothing is handed over, the check is kept, the owner (only) is told.
-    await expectDomainError(performPanelAction(worker, bookingId, { type: "handover", unitNumbers: [otherNumber] }), "CONTROL_MISMATCH");
+    const order = await db().booking.findUniqueOrThrow({ where: { id: bookingId } });
+    await expectDomainError(performPanelAction(worker, bookingId, { type: "handover", unitNumbers: [otherNumber], customerCheck: order.number }), "CONTROL_MISMATCH");
     expect((await db().booking.findUniqueOrThrow({ where: { id: bookingId } })).status).toBe("READY_TO_SHIP");
     const alert = await db().notification.findFirstOrThrow({ where: { templateKey: "admin.control_failed" }, include: { staffUser: true } });
     expect(alert.staffUser!.role).toBe("OWNER");
@@ -69,15 +70,23 @@ describe("hand-over control (D-092)", () => {
     expect(await reviewHandoverProblem(owner, { checkId: problems[0]!.id })).toEqual({ reviewed: false });
     await expect(db().handoverCheck.delete({ where: { id: problems[0]!.id } })).rejects.toThrow(); // history stays
 
-    // The right costume, typed in lower case: handed over; the check is the confirmation (who, when).
-    await performPanelAction(worker, bookingId, { type: "handover", unitNumbers: [number.toLowerCase()] });
+    // The right costume but another customer's order number: stopped too.
+    const wrongCustomer = await confirmHandover(worker, { bookingId, unitNumbers: [number], customerCheck: "R-2026-999999" }).catch((e: unknown) => e);
+    expect((wrongCustomer as { details: { problems: Array<{ code: string }> } }).details.problems.map((p) => p.code)).toEqual(["CUSTOMER_WRONG"]);
+    await reviewHandoverProblem(owner, { checkId: (wrongCustomer as { details: { checkId: string } }).details.checkId });
+
+    // The right costume typed in lower case, the customer says the short number: handed over; the check is the confirmation.
+    const tail = String(Number(order.number.split("-").at(-1)));
+    await performPanelAction(worker, bookingId, { type: "handover", unitNumbers: [number.toLowerCase()], customerCheck: tail });
     expect((await db().booking.findUniqueOrThrow({ where: { id: bookingId } })).status).toBe("RENTAL_ACTIVE");
     const after = await getPanelBooking(owner, bookingId);
-    expect(after.checks.map((c) => ({ ok: c.ok, staff: c.staff }))).toEqual([{ ok: true, staff: "Коваль Максим" }, { ok: false, staff: "Коваль Максим" }]);
+    expect(after.checks.map((c) => ({ ok: c.ok, staff: c.staff }))).toEqual([
+      { ok: true, staff: "Коваль Максим" }, { ok: false, staff: "Коваль Максим" }, { ok: false, staff: "Коваль Максим" },
+    ]);
     expect(after.actions.handover).toBeNull();
     // A second tap changes nothing.
     expect(await confirmHandover(worker, { bookingId, unitNumbers: [number] })).toMatchObject({ alreadyDone: true });
-    expect(await db().handoverCheck.count()).toBe(2);
+    expect(await db().handoverCheck.count()).toBe(3);
   });
 
   it("Nova Poshta: the TTN on the parcel and the recipient's phone must be this order's", async () => {

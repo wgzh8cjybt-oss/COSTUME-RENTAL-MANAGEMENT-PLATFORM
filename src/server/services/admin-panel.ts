@@ -104,6 +104,7 @@ export const panelAction = z.discriminatedUnion("type", [
     unitNumbers: z.array(z.string().max(60)).max(60),
     waybillNumber: z.string().max(40).optional(),
     phoneLast4: z.string().max(12).optional(),
+    customerCheck: z.string().max(40).optional(),
   }),
   z.object({ type: z.literal("cancel"), reason: z.string().trim().min(2).max(500) }),
   money.extend({ type: z.literal("payment"), method }),
@@ -169,7 +170,9 @@ export async function performPanelAction(actor: Actor, bookingId: string, raw: P
       return res.penalty ? { note: `penalty:${res.penalty.amount}:${res.penalty.lateDays}` } : {};
     }
     case "handover": {
-      const res = await confirmHandover(actor, { bookingId: id, unitNumbers: a.unitNumbers, waybillNumber: a.waybillNumber, phoneLast4: a.phoneLast4 });
+      const res = await confirmHandover(actor, {
+        bookingId: id, unitNumbers: a.unitNumbers, waybillNumber: a.waybillNumber, phoneLast4: a.phoneLast4, customerCheck: a.customerCheck,
+      });
       return res.alreadyDone ? { note: "already_done" } : {};
     }
     case "cancel":

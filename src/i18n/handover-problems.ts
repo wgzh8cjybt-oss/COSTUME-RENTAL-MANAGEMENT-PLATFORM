@@ -9,7 +9,9 @@ export type HandoverProblem =
   | { code: "WAYBILL_EMPTY" }
   | { code: "WAYBILL_WRONG"; entered: string; expected: string }
   | { code: "PHONE_EMPTY" }
-  | { code: "PHONE_WRONG"; entered: string };
+  | { code: "PHONE_WRONG"; entered: string }
+  | { code: "CUSTOMER_EMPTY" }
+  | { code: "CUSTOMER_WRONG"; entered: string };
 
 export function handoverProblemText(p: HandoverProblem): string {
   switch (p.code) {
@@ -20,5 +22,7 @@ export function handoverProblemText(p: HandoverProblem): string {
     case "WAYBILL_WRONG": return `ТТН на посилці ${p.entered}, а в замовленні ${p.expected} — не та наклейка?`;
     case "PHONE_EMPTY": return "не введено 4 останні цифри телефону отримувача з наклейки";
     case "PHONE_WRONG": return `телефон на наклейці закінчується на ${p.entered} — не той отримувач`;
+    case "CUSTOMER_EMPTY": return "не введено номер замовлення (або 4 цифри телефону), який назвав клієнт";
+    case "CUSTOMER_WRONG": return `клієнт назвав ${p.entered} — це не номер цього замовлення і не його телефон (не той клієнт?)`;
   }
 }

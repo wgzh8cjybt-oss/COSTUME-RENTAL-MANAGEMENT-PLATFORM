@@ -51,7 +51,19 @@ export const handoverCheckInput = z.object({
   waybillNumber: z.string().max(40).optional(),
   /** Nova Poshta: the last 4 digits of the recipient's phone on the label. */
   phoneLast4: z.string().max(12).optional(),
+  /** Pickup: the order number the customer names (or the last 4 digits of their phone) — the right customer. */
+  customerCheck: z.string().max(40).optional(),
 });
+
+/** «R-2026-000001», «R2026000001», «000001», «1» or the last 4 digits of the customer's phone. */
+function isThisCustomer(typed: string, number: string, phone: string): boolean {
+  const t = typed.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!t) return false;
+  if (t === number.toUpperCase().replace(/[^A-Z0-9]/g, "")) return true;
+  const tail = number.split("-").at(-1) ?? "";
+  if (/^\d+$/.test(t) && /^\d+$/.test(tail) && Number(t) === Number(tail) && t.length <= tail.length) return true;
+  return /^\d{4}$/.test(t) && digits(phone).endsWith(t);
+}
 
 const BOOKING_FOR_CHECK = {
   items: {
@@ -96,6 +108,13 @@ export async function confirmHandover(
   }
   for (const [key, number] of expected) if (!seen.has(key)) problems.push({ code: "UNIT_MISSING", expected: number });
 
+  // Pickup: the person in front of you is this order's customer — they name the order number or phone digits.
+  if (kind === "HANDOVER") {
+    const typed = (input.customerCheck ?? "").trim();
+    if (!typed) problems.push({ code: "CUSTOMER_EMPTY" });
+    else if (!isThisCustomer(typed, booking.number, booking.contactPhone)) problems.push({ code: "CUSTOMER_WRONG", entered: typed.slice(0, 20) });
+  }
+
   // Nova Poshta: the label on the parcel is this order's TTN, for this recipient.
   let waybill: string | null = null;
   let phoneLast4: string | null = null;
@@ -115,7 +134,7 @@ export async function confirmHandover(
   const details = {
     target,
     expected: { units: expectedUnits, waybill, phoneLast4 },
-    entered: { units: input.unitNumbers, waybill: input.waybillNumber ?? null, phoneLast4: input.phoneLast4 ?? null },
+    entered: { units: input.unitNumbers, waybill: input.waybillNumber ?? null, phoneLast4: input.phoneLast4 ?? null, customer: input.customerCheck ?? null },
     problems,
   } as Prisma.InputJsonValue;
   const staffId = actor.type === "STAFF" ? actor.staffId : null;
@@ -156,6 +175,8 @@ export function handoverPlan(b: Prisma.BookingGetPayload<{ include: typeof BOOKI
     pieces: b.items.flatMap((i) => i.units.map((u) => ({ inventoryNumber: u.unit.inventoryNumber, name: i.product.name, sizeLabel: i.variant.sizeLabel }))),
     waybill: shipment ? (b.delivery?.waybills[0]?.number ?? null) : null,
     recipient: shipment ? (b.delivery?.recipientName ?? b.contactName) : null,
+    /** Pickup: who comes for it (the name only — they say the order number or phone digits themselves). */
+    customer: shipment ? null : b.contactName,
   };
 }
 

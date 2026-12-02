@@ -15,7 +15,7 @@ import { NP_STATUS_TEXT, NpConnectionBlock, NpCreateSheet, NpDocBlock, NpPlacePi
 /** Panel building blocks: login, roles, order actions, team, business settings (D-057). */
 
 export type Me = {
-  staff: { name: string; role: string; login: string | null; permissions: string[] };
+  staff: { name: string; role: string; login: string | null; permissions: string[]; position?: string | null };
   ownerBootstrap: boolean;
   can: { bookings: boolean; catalog: boolean; finance: boolean; settings: boolean; staff: boolean; customers: boolean; broadcasts: boolean };
 };
@@ -243,6 +243,8 @@ type HandoverPlan = {
   kind: "HANDOVER" | "SHIPMENT"; target: string;
   pieces: Array<{ inventoryNumber: string; name: unknown; sizeLabel: string }>;
   waybill: string | null; recipient: string | null;
+  /** Pickup: the customer's name; they say the order number or phone digits. */
+  customer?: string | null;
 };
 type CheckRow = { id: string; kind: "HANDOVER" | "SHIPMENT"; ok: boolean; staff: string | null; createdAt: string; reviewedAt: string | null; problems: HandoverProblem[] };
 
@@ -256,17 +258,18 @@ function HandoverForm({ plan, bookingId, onChange }: { plan: HandoverPlan; booki
   const [numbers, setNumbers] = useState<string[]>(() => plan.pieces.map(() => ""));
   const [ttn, setTtn] = useState("");
   const [phone, setPhone] = useState("");
+  const [customer, setCustomer] = useState("");
   const [problems, setProblems] = useState<HandoverProblem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const ready = numbers.every((n) => n.trim()) && (!shipment || (ttn.replace(/\D/g, "").length >= 6 && /^\d{4}$/.test(phone.trim())));
+  const ready = numbers.every((n) => n.trim()) && (shipment ? ttn.replace(/\D/g, "").length >= 6 && /^\d{4}$/.test(phone.trim()) : customer.trim().length > 0);
   const submit = async () => {
     setBusy(true);
     setProblems(null);
     setError(null);
     try {
       const fresh = await api.post<PanelBooking>(`/api/admin/bookings/${bookingId}`, {
-        type: "handover", unitNumbers: numbers, ...(shipment ? { waybillNumber: ttn, phoneLast4: phone.trim() } : {}),
+        type: "handover", unitNumbers: numbers, ...(shipment ? { waybillNumber: ttn, phoneLast4: phone.trim() } : { customerCheck: customer.trim() }),
       });
       haptic("success");
       onChange(fresh);
@@ -299,6 +302,11 @@ function HandoverForm({ plan, bookingId, onChange }: { plan: HandoverPlan; booki
             />
           </Field>
         ))}
+        {!shipment && (
+          <Field label={`Клієнт${plan.customer ? ` ${plan.customer}` : ""}: номер замовлення, який він називає (або 4 останні цифри його телефону)`}>
+            <TextInput value={customer} onChange={(e) => setCustomer(e.target.value)} placeholder="напр. R-2026-000001 або 4567" autoCapitalize="characters" autoCorrect="off" spellCheck={false} />
+          </Field>
+        )}
         {shipment && (
           <>
             <Field label="Номер ТТН з наклейки на посилці"><TextInput inputMode="numeric" value={ttn} onChange={(e) => setTtn(e.target.value)} placeholder="20 4500 0000 0000" /></Field>
@@ -1497,6 +1505,7 @@ export function ProfileCard({ me, onLogout }: { me: Me; onLogout: () => void }) 
         <p className="text-lg font-semibold">{me.staff.name}</p>
         <Badge tone={me.staff.role === "OWNER" ? "accent" : "neutral"}>{roleLabel(me.staff.role, me.staff.permissions)}</Badge>
       </div>
+      {me.staff.position && <Row label="Посада" value={me.staff.position} />}
       {me.staff.login && <Row label="Логін" value={me.staff.login} />}
       <p className="text-xs text-hint">
         {me.staff.role === "OWNER"

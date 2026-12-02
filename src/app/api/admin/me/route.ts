@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export const GET = route(async (request: Request) => {
   const { actor, staff } = await authenticateStaffRequest(request);
   return json({
-    staff: { name: staff.name, role: staff.role, login: staff.login, permissions: staff.permissions },
+    staff: { name: staff.name, role: staff.role, login: staff.login, permissions: staff.permissions, position: staff.position },
     ownerBootstrap: staff.telegramId?.toString() === process.env.OWNER_TELEGRAM_ID,
     can: {
       bookings: hasPermission(actor, Permission.BOOKINGS_MANAGE),
