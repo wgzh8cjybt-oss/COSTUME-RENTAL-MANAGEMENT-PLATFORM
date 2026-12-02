@@ -39,7 +39,7 @@ function errorMessage(e: ApiError | null | undefined, t: (k: MessageKey) => stri
   if (e.code === "NOT_CONFIGURED") return "Сервіс ще не налаштовано.";
   if (e.code === "CONFLICT") return "Такий SKU або розмір уже існує.";
   if (e.code === "VALIDATION" && (e.details as { reason?: string } | null)?.reason === "price_required") {
-    return "Спершу вкажіть ціну за добу й заставу та натисніть «Зберегти».";
+    return "Спершу вкажіть ціну за добу й завдаток та натисніть «Зберегти».";
   }
   if (e.code === "VALIDATION") return "Перевірте поля форми.";
   return t(`error.${e.code}` as MessageKey) ?? e.message;
@@ -365,7 +365,7 @@ function OrderSummary({ data }: { data: OrderData }) {
             <div key={k} className="py-1.5">
               <div className="flex items-baseline justify-between gap-3">
                 <span>{pick(i.product.name, locale)} · {i.variant.sizeLabel}{i.quantity > 1 ? ` × ${i.quantity}` : ""}</span>
-                <span className="text-right text-sm text-hint tabular-nums">{sale ? formatMoney(i.saleAmount) : `застава ${formatMoney(i.depositAmount)}`}</span>
+                <span className="text-right text-sm text-hint tabular-nums">{sale ? formatMoney(i.saleAmount) : `завдаток ${formatMoney(i.depositAmount)}`}</span>
               </div>
               {i.units.length > 0 && <p className="text-sm text-hint">{i.units.map((u) => u.unit.inventoryNumber).join(", ")}</p>}
             </div>
@@ -389,10 +389,10 @@ function OrderSummary({ data }: { data: OrderData }) {
       <Section title="Розрахунок">
         <Card>
           {sale ? <Row label="Купівля" value={formatMoney(b.saleAmount)} /> : <Row label="Оренда" value={formatMoney(b.rentAmount)} />}
-          {!sale && <Row label="Застава" value={formatMoney(b.depositAmount)} />}
+          {!sale && <Row label="Завдаток" value={formatMoney(b.depositAmount)} />}
           {b.prepaymentAmount > 0 && (
             <Row
-              label="Завдаток"
+              label="Передоплата"
               value={`${formatMoney(b.prepaymentAmount)} · ${data.actions.suggested.prepayment > 0 ? `очікуємо ${formatMoney(data.actions.suggested.prepayment)}` : "отримано ✅"}`}
             />
           )}
@@ -400,13 +400,13 @@ function OrderSummary({ data }: { data: OrderData }) {
           {balances && (
             <>
               <Row label="Сплачено" value={`${formatMoney(balances.netPaid)} з ${formatMoney(balances.charged)}`} />
-              {!sale && <Row label="Застава на руках" value={formatMoney(balances.depositHeld)} />}
+              {!sale && <Row label="Завдаток на руках" value={formatMoney(balances.depositHeld)} />}
             </>
           )}
           {(b.paymentIntents ?? []).filter((i) => i.status !== "removed").map((i, k) => (
             <Row
               key={k}
-              label={`💳 Карткою, ${i.purpose === "PREPAYMENT" ? "завдаток" : "оплата"} · ${formatDateTime(i.createdAt)}`}
+              label={`💳 Карткою, ${i.purpose === "PREPAYMENT" ? "передоплата" : "оплата"} · ${formatDateTime(i.createdAt)}`}
               value={`${formatMoney(i.amount)} · ${CARD_STATUS[i.status] ?? i.status}`}
             />
           ))}
@@ -466,7 +466,7 @@ type ProductRow = {
   id: string; sku: string; name: unknown; status: string; isInflatable: boolean;
   /** Null in a draft whose price the owner has not set yet (D-071). */
   dayPrice: number | null; deposit: number | null; prepayment: number; salePrice: number | null;
-  sizes: string[]; units: number; unitsAvailable: number; coverUrl: string | null;
+  sizes: string[]; units: number; unitsAvailable: number; stock: number; coverUrl: string | null;
 };
 
 const STATUS_LABEL: Record<string, string> = { DRAFT: "Чернетка", PUBLISHED: "Опубліковано", ARCHIVED: "Архів" };
@@ -498,7 +498,7 @@ function CatalogBody() {
       {query.data?.products.length === 0 && (
         <EmptyState
           title="Каталог порожній"
-          text="Натисніть «➕ Новий костюм»: назва, ціна за добу, застава, «Чим більше — тим вигідніше», потім фото й екземпляри. Усе це одразу бачать клієнти в Mini App."
+          text="Натисніть «➕ Новий костюм»: назва, ціна за добу, завдаток, «Чим більше — тим вигідніше», потім фото й екземпляри. Усе це одразу бачать клієнти в Mini App."
         />
       )}
       <ul className="space-y-3">
@@ -510,11 +510,15 @@ function CatalogBody() {
                 <p className="truncate font-semibold">{pick(p.name, locale)}</p>
                 <p className="text-sm text-hint">
                   {p.sku} · {p.dayPrice === null ? <span className="text-warn">ціна не вказана</span> : p.dayPrice === 0 ? <span className="text-warn">0 ₴ — вкажіть ціну</span> : `${formatMoney(p.dayPrice)} / доба`}
-                  {p.deposit !== null ? ` · застава ${formatMoney(p.deposit)}` : ""}
-                  {p.prepayment > 0 ? ` · завдаток ${formatMoney(p.prepayment)}` : ""}
+                  {p.deposit !== null ? ` · завдаток ${formatMoney(p.deposit)}` : ""}
+                  {p.prepayment > 0 ? ` · передоплата ${formatMoney(p.prepayment)}` : ""}
                   {p.salePrice !== null ? ` · продаж ${formatMoney(p.salePrice)}` : ""}
                 </p>
-                <p className="text-sm text-hint">Розміри: {p.sizes.join(", ") || "—"} · екземплярів {p.unitsAvailable}/{p.units}</p>
+                <p className="text-sm text-hint">Розміри: {p.sizes.join(", ") || "—"}</p>
+                <p className="text-sm">
+                  Загальна кількість: <b className="whitespace-nowrap">{p.stock} шт.</b>
+                  {p.stock > 0 ? <span className="text-hint"> · вільно зараз {p.unitsAvailable}</span> : <span className="text-warn"> — додайте в картці</span>}
+                </p>
                 <Badge tone={p.status === "PUBLISHED" ? "ok" : "neutral"}>{STATUS_LABEL[p.status]}</Badge>
               </div>
             </Link>
@@ -556,7 +560,7 @@ function StarterCatalog({ onAdded }: { onAdded: () => void }) {
       haptic("success");
       setOpen(false);
       setPicked(null);
-      setMsg({ tone: "ok", text: `Додано чернеток: ${res.created.length}. Відкрийте кожну — ціна, застава, екземпляри — і «Опублікувати».` });
+      setMsg({ tone: "ok", text: `Додано чернеток: ${res.created.length}. Відкрийте кожну — ціна, завдаток, кількість — і «Опублікувати».` });
       query.reload();
       onAdded();
     } catch (e) {
@@ -649,8 +653,7 @@ const productSchema = z
     pricesRequired: z.boolean(),
     dayPrice: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Ціна за добу, грн"),
     extraDayPrice: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Сума, грн").optional(),
-    deposit: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Застава, грн"),
-    prepayment: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Сума, грн").optional(),
+    deposit: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Завдаток, грн"),
     /** Price to buy one piece (D-066); empty = rent only. */
     salePrice: z.string().regex(/^(\d+([.,]\d{1,2})?)?$/, "Сума, грн").refine((v) => !v || Number(v.replace(",", ".")) > 0, "Більше 0 або порожньо").optional(),
     minDays: z.string().regex(/^\d*$/).optional(),
@@ -663,7 +666,7 @@ const productSchema = z
   })
   .superRefine((v, ctx) => {
     if (v.pricesRequired && !v.dayPrice.trim()) ctx.addIssue({ code: "custom", path: ["dayPrice"], message: "Ціна за добу, грн" });
-    if (v.pricesRequired && !v.deposit.trim()) ctx.addIssue({ code: "custom", path: ["deposit"], message: "Застава, грн" });
+    if (v.pricesRequired && !v.deposit.trim()) ctx.addIssue({ code: "custom", path: ["deposit"], message: "Завдаток, грн" });
     const rows = filledRows(v.quantityRows);
     const bad = rows.some((r) => {
       const q = Number(r.quantity.trim());
@@ -704,7 +707,6 @@ function toPayload(v: ProductForm) {
     dayPrice: toKopecks(v.dayPrice),
     extraDayPrice: toKopecks(v.extraDayPrice),
     deposit: toKopecks(v.deposit),
-    prepayment: toKopecks(v.prepayment) ?? 0,
     salePrice: toKopecks(v.salePrice) ?? null,
     quantityPrices: filledRows(v.quantityRows).map((r) => ({ quantity: Number(r.quantity), dayPrice: toKopecks(r.price)! })),
     minDays: v.minDays ? Number(v.minDays) : undefined,
@@ -740,8 +742,7 @@ function ProductFields({ form, categories, creating }: { form: ReturnType<typeof
       {/* Short labels (the «за 1 шт.» details live behind the «i») in a slightly smaller size: one line per label on a phone. */}
       <div className="grid grid-cols-2 items-end gap-3 [&_label>span:first-child]:text-[13px]">
         <Field label="Ціна за добу, грн" info={HELP.dayPrice} error={e.dayPrice?.message}><TextInput inputMode="decimal" {...form.register("dayPrice")} /></Field>
-        <Field label="Застава, грн" info={HELP.deposit} error={e.deposit?.message}><TextInput inputMode="decimal" {...form.register("deposit")} /></Field>
-        <Field label="Завдаток, грн" info={HELP.prepayment} error={e.prepayment?.message}><TextInput inputMode="decimal" placeholder="0" {...form.register("prepayment")} /></Field>
+        <Field label="Завдаток, грн" info={HELP.deposit} error={e.deposit?.message}><TextInput inputMode="decimal" {...form.register("deposit")} /></Field>
         <Field label="Ціна продажу, грн" info={HELP.salePrice} error={e.salePrice?.message}><TextInput inputMode="decimal" placeholder="тільки оренда" {...form.register("salePrice")} /></Field>
         <Field label="Наступні доби, грн" info={HELP.extraDayPrice} error={e.extraDayPrice?.message}><TextInput inputMode="decimal" placeholder="як перша" {...form.register("extraDayPrice")} /></Field>
         <Field label="Закупівля, грн" info={HELP.purchaseCost}><TextInput inputMode="decimal" {...form.register("purchaseCost")} /></Field>
@@ -755,7 +756,7 @@ function ProductFields({ form, categories, creating }: { form: ReturnType<typeof
         <p className="px-1 font-semibold">Чим більше — тим вигідніше</p>
         <p className="px-1 text-xs text-hint">
           Ціна за добу разом за кілька таких костюмів в одному бронюванні. 1 шт. — це «Ціна за добу» вище. Якщо
-          костюмів більше, ніж у таблиці, — діє останній рядок, а кожен наступний костюм за звичайною ціною. Застава —
+          костюмів більше, ніж у таблиці, — діє останній рядок, а кожен наступний костюм за звичайною ціною. Завдаток —
           за кожен костюм окремо. Порожня таблиця — без знижки.
         </p>
         <div className="grid grid-cols-[1fr_1.4fr_2.25rem] gap-2 px-1 text-sm font-medium text-hint">
@@ -886,7 +887,7 @@ function ProductEditor({ product: p, categories, reload }: { product: ProductFul
       pricesRequired: p.status === "PUBLISHED" || p.dayPrice !== null || p.deposit !== null,
       nameUk: p.name.uk ?? "", sku: p.sku, categoryId: p.categoryId ?? "", isInflatable: p.isInflatable, kind: p.kind,
       descriptionUk: p.description?.uk ?? "", careUk: p.careInstructions?.uk ?? "", color: p.color ?? "",
-      dayPrice: uah(p.dayPrice), extraDayPrice: uah(p.extraDayPrice), deposit: uah(p.deposit), prepayment: p.prepayment ? uah(p.prepayment) : "",
+      dayPrice: uah(p.dayPrice), extraDayPrice: uah(p.extraDayPrice), deposit: uah(p.deposit),
       salePrice: p.salePrice ? uah(p.salePrice) : "",
       minDays: p.minDays ? String(p.minDays) : "", maxDays: p.maxDays ? String(p.maxDays) : "",
       purchaseCost: uah(p.purchaseCost), isRecommended: p.isRecommended,
@@ -900,11 +901,12 @@ function ProductEditor({ product: p, categories, reload }: { product: ProductFul
   });
   const setStatus = (status: string) => run(() => api.patch(`/api/admin/products/${p.id}`, { status }), `Статус: ${STATUS_LABEL[status]}`);
   const liveUnits = p.units.filter((u) => u.state !== "RETIRED" && u.state !== "SOLD").length;
+  const freeUnits = p.units.filter((u) => u.state === "AVAILABLE").length;
   const priced = p.dayPrice !== null && p.deposit !== null;
   const publish = async () => {
     if (!priced) {
       haptic("error");
-      setMsg({ tone: "danger", text: "Спершу вкажіть ціну за добу й заставу та натисніть «Зберегти»." });
+      setMsg({ tone: "danger", text: "Спершу вкажіть ціну за добу й завдаток та натисніть «Зберегти»." });
       return;
     }
     if (liveUnits === 0 && !(await confirmDialog("Екземплярів ще немає: клієнти побачать костюм, але не зможуть його забронювати. Опублікувати все одно?"))) return;
@@ -918,6 +920,10 @@ function ProductEditor({ product: p, categories, reload }: { product: ProductFul
           <div className="min-w-0">
             <p className="truncate font-semibold">{p.name.uk}</p>
             <p className="text-sm text-hint">{p.sku}</p>
+            <p className="text-sm">
+              📦 Загальна кількість: <b className="whitespace-nowrap">{liveUnits} шт.</b>
+              {liveUnits > 0 && <span className="text-hint"> · вільно зараз {freeUnits}</span>}
+            </p>
             <Badge tone={p.status === "PUBLISHED" ? "ok" : "neutral"}>{STATUS_LABEL[p.status]}</Badge>
           </div>
           {p.status !== "PUBLISHED" ? (
@@ -958,10 +964,10 @@ type Run = (fn: () => Promise<unknown>, ok: string) => Promise<void>;
 function Readiness({ product: p, liveUnits, priced }: { product: ProductFull; liveUnits: number; priced: boolean }) {
   const steps: Array<{ done: boolean; text: string; href?: string; hint?: string }> = [
     priced && p.dayPrice !== 0
-      ? { done: true, text: "Назва, артикул, ціна й застава" }
-      : { done: false, text: priced ? "Ціна за добу — зараз 0 ₴" : "Ціна за добу й застава", href: "#product-form", hint: "у формі нижче → «Зберегти»" },
+      ? { done: true, text: "Назва, артикул, ціна й завдаток" }
+      : { done: false, text: priced ? "Ціна за добу — зараз 0 ₴" : "Ціна за добу й завдаток", href: "#product-form", hint: "у формі нижче → «Зберегти»" },
     { done: p.variants.some((v) => v.isActive), text: "Розміри", href: "#sizes" },
-    { done: liveUnits > 0, text: liveUnits > 0 ? `Екземпляри: ${liveUnits}` : "Екземпляри", href: "#units", hint: "без них не забронювати" },
+    { done: liveUnits > 0, text: liveUnits > 0 ? `Кількість: ${liveUnits} шт.` : "Кількість (екземпляри)", href: "#units", hint: "без них не забронювати" },
     { done: p.photos.length > 0, text: p.photos.length > 0 ? `Фото: ${p.photos.length}` : "Фото", href: "#photos", hint: "клієнти бачать костюм на фото" },
     { done: p.status === "PUBLISHED", text: "Опубліковано", hint: "кнопка вгорі" },
   ];
@@ -1069,10 +1075,18 @@ function UnitsSection({ product: p, run }: { product: ProductFull; run: Run }) {
   const [count, setCount] = useState("1");
   const [prefix, setPrefix] = useState(p.sku.replace(/[^A-Za-z]/g, "").slice(0, 6).toUpperCase() || "UNIT");
   const [techOk, setTechOk] = useState(false);
+  const stock = p.units.filter((u) => u.state !== "RETIRED" && u.state !== "SOLD");
+  const bySize = [...stock.reduce((m, u) => m.set(u.variant.sizeLabel, (m.get(u.variant.sizeLabel) ?? 0) + 1), new Map<string, number>())];
   return (
-    <Section id="units" title={`Екземпляри (${p.units.length})`} action={<InfoTip title={HELP.units.title}>{HELP.units.text}</InfoTip>}>
+    <Section id="units" title={`Загальна кількість: ${stock.length} шт.`} action={<InfoTip title={HELP.units.title}>{HELP.units.text}</InfoTip>}>
       <Card className="space-y-3">
-        {p.units.length === 0 && <p className="text-sm text-hint">Ще немає фізичних екземплярів — без них костюм не можна забронювати.</p>}
+        {p.units.length === 0 && <p className="text-sm text-hint">Ще немає жодної штуки — без них костюм не можна забронювати. Додайте нижче.</p>}
+        {stock.length > 0 && (
+          <p className="text-sm text-hint">
+            {bySize.length > 1 ? `За розмірами: ${bySize.map(([size, n]) => `${size} — ${n}`).join(", ")}. ` : ""}
+            Кожна штука має свій номер — так видно, яка саме в оренді.
+          </p>
+        )}
         {p.units.map((u) => (
           <Row
             key={u.id}

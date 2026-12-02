@@ -136,7 +136,7 @@ describe("card payments in the Mini App (D-064)", () => {
     const first = await startCardPayment(customer, { bookingId }, { now: new Date() });
     expect(first).toMatchObject({ amount: 40_000, purpose: "PREPAYMENT", reused: false });
     expect(mono.created[0]).toMatchObject({ amount: 40_000, webHookUrl: "https://app.example.com/api/payments/monobank/webhook", validity: 3600 });
-    expect(mono.created[0]!.destination).toContain("завдаток");
+    expect(mono.created[0]!.destination).toContain("передоплата");
     const again = await startCardPayment(customer, { bookingId }, { now: new Date() });
     expect(again).toMatchObject({ pageUrl: first.pageUrl, reused: true });
     expect(mono.created).toHaveLength(1);

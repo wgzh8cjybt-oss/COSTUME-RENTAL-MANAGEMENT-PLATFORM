@@ -60,7 +60,7 @@ describe("owner / staff panel (stage 6B)", () => {
   async function staffMember() {
     const owner = await makeOwner();
     const acc = await createStaffAccount(owner, { name: "Ірина", role: "STAFF" });
-    await loginStaff(BigInt(STAFF_ID), acc.login, acc.password);
+    await loginStaff(BigInt(STAFF_ID), acc.login, acc.password!);
     return owner;
   }
 

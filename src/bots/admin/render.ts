@@ -37,9 +37,9 @@ export async function renderAdminNotification(
     case "admin.online_payment": {
       const amount = typeof p.amount === "number" ? formatUAH(p.amount) : "";
       const split = typeof p.depositPart === "number" && p.depositPart > 0
-        ? ` (оренда ${formatUAH(Number(p.rentPart ?? 0))}, у заставу ${formatUAH(p.depositPart)})`
+        ? ` (оренда ${formatUAH(Number(p.rentPart ?? 0))}, у завдаток ${formatUAH(p.depositPart)})`
         : "";
-      const what = p.purpose === "PREPAYMENT" ? "завдаток" : "оплата";
+      const what = p.purpose === "PREPAYMENT" ? "передоплата" : "оплата";
       return {
         text: `💳 <b>Оплата карткою</b> за <b>${str(p.number)}</b>: ${amount} — ${what}${split}.\nЗаписано в облік автоматично.`,
         replyMarkup: n.bookingId ? openButton(n.bookingId) : undefined,

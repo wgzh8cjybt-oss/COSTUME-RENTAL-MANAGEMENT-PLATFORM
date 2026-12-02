@@ -12,6 +12,8 @@ export type TelegramWebApp = {
   showConfirm?: (message: string, cb: (ok: boolean) => void) => void;
   /** Opens a web page outside the Mini App (payment page etc.). */
   openLink?: (url: string) => void;
+  /** Opens a t.me link inside Telegram (a chat, the share sheet). */
+  openTelegramLink?: (url: string) => void;
   onEvent?: (event: string, cb: () => void) => void;
   offEvent?: (event: string, cb: () => void) => void;
   /** Telegram's own header / background / bottom bar colours around the Mini App. */
@@ -45,6 +47,13 @@ export function haptic(kind: "success" | "error" | "light") {
 export function openExternal(url: string): void {
   const app = getWebApp();
   if (app?.openLink) app.openLink(url);
+  else window.open(url, "_blank", "noopener");
+}
+
+/** A t.me link inside Telegram (e.g. the share sheet to pick a chat); a new tab outside Telegram. */
+export function openTelegram(url: string): void {
+  const app = getWebApp();
+  if (app?.openTelegramLink) app.openTelegramLink(url);
   else window.open(url, "_blank", "noopener");
 }
 

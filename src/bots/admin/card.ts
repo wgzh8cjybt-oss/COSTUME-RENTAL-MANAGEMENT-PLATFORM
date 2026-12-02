@@ -97,14 +97,14 @@ export function renderCard({ booking: b, balances, canSeeFinance, linked }: Admi
   for (const item of b.items) {
     const name = escapeHtml((item.product.name as { uk?: string })?.uk ?? item.product.sku);
     const units = item.units.map((u) => u.unit.inventoryNumber).join(", ");
-    const money = sale ? formatUAH(item.saleAmount) : `застава ${formatUAH(item.depositAmount)}`;
+    const money = sale ? formatUAH(item.saleAmount) : `завдаток ${formatUAH(item.depositAmount)}`;
     lines.push(`🎭 ${name} · ${escapeHtml(item.variant.sizeLabel)} × ${item.quantity}${units ? ` — ${escapeHtml(units)}` : ""} · ${money}`);
   }
   if (sale) lines.push(`💰 Купівля ${formatUAH(b.saleAmount)} · Разом ${formatUAH(b.totalDue)}`);
-  else lines.push(`💰 Оренда ${formatUAH(b.rentAmount)} · Застава ${formatUAH(b.depositAmount)} · Разом ${formatUAH(b.totalDue)}`);
+  else lines.push(`💰 Оренда ${formatUAH(b.rentAmount)} · Завдаток ${formatUAH(b.depositAmount)} · Разом ${formatUAH(b.totalDue)}`);
   if (b.prepaymentAmount > 0) {
     const due = prepaymentDue(b.prepaymentAmount, balances);
-    lines.push(`💰 Завдаток ${formatUAH(b.prepaymentAmount)} · ${due > 0 ? `очікуємо ${formatUAH(due)}` : "отримано ✅"}`);
+    lines.push(`💰 Передоплата ${formatUAH(b.prepaymentAmount)} · ${due > 0 ? `очікуємо ${formatUAH(due)}` : "отримано ✅"}`);
   }
   const manual = manualPricesOf(b.pricingSnapshot);
   if (manual) lines.push(`✏️ Ціни змінено вручну: ${escapeHtml(manual.reason)}`);
@@ -112,7 +112,7 @@ export function renderCard({ booking: b, balances, canSeeFinance, linked }: Admi
   if (canSeeFinance) {
     lines.push(sale
       ? `   Сплачено: ${formatUAH(balances.netPaid)} з ${formatUAH(balances.charged)}`
-      : `   Сплачено: ${formatUAH(balances.netPaid)} з ${formatUAH(balances.charged)} · застава на руках: ${formatUAH(balances.depositHeld)}`);
+      : `   Сплачено: ${formatUAH(balances.netPaid)} з ${formatUAH(balances.charged)} · завдаток на руках: ${formatUAH(balances.depositHeld)}`);
   }
   if (b.holdExpiresAt && b.paymentStatus === "UNPAID") lines.push(`⏳ Без оплати скасується ${formatDateTime(b.holdExpiresAt)}`);
   if (b.comment) lines.push(`💬 ${escapeHtml(b.comment)}`);
@@ -156,11 +156,11 @@ export function cardButtons({ booking: b, balances }: AdminBooking, actor: Actor
   if (hasPermission(actor, Permission.PAYMENTS_RECORD) && status !== "CANCELLED") {
     rows.push(sale
       ? [{ text: "💵 Оплата", callback_data: `a:pay:${id}` }]
-      : [{ text: "💵 Оплата", callback_data: `a:pay:${id}` }, { text: "🔒 Застава отримана", callback_data: `a:dep:${id}` }]);
+      : [{ text: "💵 Оплата", callback_data: `a:pay:${id}` }, { text: "🔒 Завдаток отримано", callback_data: `a:dep:${id}` }]);
   }
   if (hasPermission(actor, Permission.FINANCE) && balances.depositHeld > 0) {
     rows.push([
-      { text: "💸 Повернути заставу", callback_data: `a:depr:${id}` },
+      { text: "💸 Повернути завдаток", callback_data: `a:depr:${id}` },
       { text: "✋ Утримати", callback_data: `a:depw:${id}` },
     ]);
   }

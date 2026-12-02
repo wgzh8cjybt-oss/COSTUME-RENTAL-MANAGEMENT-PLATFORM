@@ -100,7 +100,7 @@ export async function startCardPayment(actor: Actor, raw: z.input<typeof startCa
       await tx.paymentIntent.update({ where: { id: stale.id }, data: { status: "removed" } });
     }
 
-    const what = due.purpose === "PREPAYMENT" ? "завдаток" : "оплата";
+    const what = due.purpose === "PREPAYMENT" ? "передоплата" : "оплата";
     const invoice = await api.createInvoice({
       amount: due.amount,
       reference: booking.number,

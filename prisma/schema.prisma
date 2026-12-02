@@ -361,6 +361,18 @@ model StaffUser {
   /// Removed from the team by the owner (D-068). The row stays for history (audit log, broadcasts,
   /// notifications point to it); access, login and password are gone (CHECK "StaffUser_deleted_inactive").
   deletedAt           DateTime?      @db.Timestamptz(3)
+  /// Telegram username without «@», lower case (D-089): the admin bot recognises the new person by it and sends
+  /// the welcome with the login and password once they press Start. One per active person (partial unique index).
+  telegramUsername    String?
+  /// «Посада» — told to the person in the welcome.
+  position            String?
+  /// For the owner only, never sent to the person (D-089): phone +380…, address, place of registration, notes.
+  phone               String?
+  homeAddress         String?
+  registrationAddress String?
+  notes               String?
+  /// When the admin bot sent the welcome with the login and password.
+  welcomeSentAt       DateTime?      @db.Timestamptz(3)
   createdAt           DateTime       @default(now()) @db.Timestamptz(3)
   updatedAt           DateTime       @updatedAt @db.Timestamptz(3)
   notifications       Notification[]

@@ -30,6 +30,8 @@ export async function listProductsForAdmin(actor: Actor) {
       id: p.id, sku: p.sku, name: p.name, status: p.status, kind: p.kind, isInflatable: p.isInflatable,
       dayPrice: p.dayPrice, deposit: p.deposit, prepayment: p.prepayment, salePrice: p.salePrice, sizes: p.variants.map((v) => v.sizeLabel),
       units: p.units.length, unitsAvailable: p.units.filter((u) => u.state === "AVAILABLE").length,
+      /** «Загальна кількість» (owner 01.12.2026, D-088): pieces we own — not written off, not sold. */
+      stock: p.units.filter((u) => u.state !== "RETIRED" && u.state !== "SOLD").length,
       coverUrl: asset ? mediaUrl(asset.storageKey) : null,
     };
   });

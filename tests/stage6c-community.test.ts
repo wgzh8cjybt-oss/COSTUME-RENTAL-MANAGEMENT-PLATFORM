@@ -326,7 +326,7 @@ describe("stage 6C — group, questionnaire, consent, broadcasts", () => {
     expect(list.recipients).toEqual({ SUBSCRIBERS: 1, SUBSCRIBERS_WITH_BOOKINGS: 1, SUBSCRIBERS_FROM_GROUP: 1 });
 
     const acc = await createStaffAccount(owner, { name: "Ірина", role: "STAFF" });
-    await loginStaff(BigInt(STAFF_ID), acc.login, acc.password);
+    await loginStaff(BigInt(STAFF_ID), acc.login, acc.password!);
     expect((await customersRoute.GET(req("/api/admin/customers", STAFF_ID))).status).toBe(403);
     expect((await customerRoute.GET(req("/x", STAFF_ID), ctx(c.id))).status).toBe(403);
     expect((await broadcastsRoute.GET(req("/api/admin/broadcasts", STAFF_ID))).status).toBe(403);

@@ -199,9 +199,9 @@ describe("quantity prices in the catalog and bookings (D-060)", () => {
     const byProduct = Object.fromEntries(b.items.map((i) => [i.productId, i.depositAmount]));
     expect(byProduct).toEqual({ [mouse.product.id]: 100_000, [dino.product.id]: 287_210 });
     const card = renderCard((await getAdminBooking(owner, bookingId))!).replace(/\s/g, " ");
-    expect(card).toContain("застава 1 000 ₴");
-    expect(card).toContain("застава 2 872,10 ₴");
-    expect(card).toContain(`Застава ${"3 872,10 ₴"}`);
+    expect(card).toContain("завдаток 1 000 ₴");
+    expect(card).toContain("завдаток 2 872,10 ₴");
+    expect(card).toContain(`Завдаток ${"3 872,10 ₴"}`);
   });
 
   it("composition change re-prices with the current table; a date change keeps the booking-time table", async () => {
@@ -269,7 +269,7 @@ describe("panel API: costume table and categories (D-060)", () => {
   it("owner edits a costume's table and creates categories; staff cannot", async () => {
     const owner = await makeOwner();
     const acc = await createStaffAccount(owner, { name: "Ірина", role: "STAFF" });
-    await loginStaff(BigInt(STAFF_ID), acc.login, acc.password);
+    await loginStaff(BigInt(STAFF_ID), acc.login, acc.password!);
     const { product } = await makeCostume(owner, { dayPrice: 50_000 });
     const path = `/api/admin/products/${product.id}`;
 

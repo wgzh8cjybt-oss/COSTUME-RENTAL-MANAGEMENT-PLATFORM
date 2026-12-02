@@ -5,7 +5,7 @@ import { adminBotApi, clientBotApi } from "@/server/integrations/telegram/bot-ap
 import { sendAdminNotifications, sendClientNotifications } from "./notification-sender";
 import { processDuePhotos } from "./photo-processor";
 import { trackActiveWaybills } from "@/server/services/nova-poshta";
-import { fillExampleTerms } from "@/server/services/texts";
+import { fillExampleTerms, rewordExampleTerms } from "@/server/services/texts";
 import {
   applyOwnerPriceSheets, applyOwnerSetup20261201, prepareCatalogForTesting20261201, approveStarterPhotos, autoImportStarterCatalog, hideStarterExtraPhotos, publishStarterAtZero,
 } from "@/server/services/starter-catalog";
@@ -119,6 +119,9 @@ export async function runWorkerLoop(shouldStop: () => boolean = () => false): Pr
   // Owner: «пропиши условия, хотя бы пример» — example terms where nothing is written yet, once (D-081).
   void fillExampleTerms()
     .then((r) => r.filled.length > 0 && log({ exampleTerms: r.filled }))
+    // Owner: «Або застава, або завдаток… Я предлагаю завдаток» — the untouched examples say «завдаток», once (D-087).
+    .then(() => rewordExampleTerms())
+    .then((r) => (r.reworded.length > 0 || r.kept.length > 0) && log({ termsZavdatok: r }))
     .catch((error: unknown) => console.error(JSON.stringify({ worker: "example-terms", error: error instanceof Error ? error.message : String(error) })));
   for (let tick = 0; !shouldStop(); tick++) {
     try {

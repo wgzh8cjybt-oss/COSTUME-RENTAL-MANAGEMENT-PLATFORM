@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { generatePassword, hashPassword, verifyPassword } from "@/server/auth/password";
-import { withTransaction } from "@/server/db/tx";
+import { isUniqueViolation, withTransaction, type Tx } from "@/server/db/tx";
 import { getPrisma } from "@/server/db/client";
-import { actorId, type Actor } from "@/server/auth/actor";
+import { actorId, SYSTEM_ACTOR, type Actor } from "@/server/auth/actor";
 import { authorize, Permission } from "@/server/auth/permissions";
 import { DomainError } from "@/server/errors";
 import { audit } from "./audit";
 import { parseInput } from "@/server/validation";
 import { transliterate } from "@/lib/translit";
+import { normalizeUaPhone } from "@/lib/phone";
 
 /**
  * Staff allowlist (SPEC §15, §20): a Telegram ID is trusted only if an active StaffUser
@@ -81,31 +82,177 @@ function loginBase(name: string): string {
   return latin.replace(/[^a-z0-9]+/g, "").slice(0, 20) || "staff";
 }
 
+const USERNAME = /^[a-z][a-z0-9_]{3,31}$/;
+
+/** «@Max_Koval», «https://t.me/max_koval», «max_koval» → «max_koval»; null when it is not a Telegram username. */
+export function normalizeTelegramUsername(raw: string): string | null {
+  const v = raw.trim().replace(/^(https?:\/\/)?(www\.)?(t\.me|telegram\.me)\//i, "").replace(/^@/, "").toLowerCase();
+  return USERNAME.test(v) ? v : null;
+}
+
+/** Optional text: "" or null clears it, undefined leaves it as it is (an edit sends only what changed). */
+const optionalText = (max: number) =>
+  z.string().max(max).nullish().transform((v) => (v === undefined ? undefined : v === null || v.trim() === "" ? null : v.trim()));
+
+/**
+ * The person's card (owner 01.12.2026, D-089): the Telegram username and the position go into the welcome; the
+ * phone, the address, the place of registration and the notes are for the owner only and are never sent.
+ */
+const profileFields = {
+  telegramUsername: z.string().max(80).nullish().transform((v, ctx) => {
+    if (v === undefined) return undefined;
+    if (v === null || v.trim() === "") return null;
+    const username = normalizeTelegramUsername(v);
+    if (!username) {
+      ctx.addIssue({ code: "custom", message: "Telegram username: latin letters, digits and _, 4–32 characters" });
+      return z.NEVER;
+    }
+    return username;
+  }),
+  position: optionalText(80),
+  phone: z.string().max(40).nullish().transform((v, ctx) => {
+    if (v === undefined) return undefined;
+    if (v === null || v.trim() === "") return null;
+    const phone = normalizeUaPhone(v.trim());
+    if (!phone) {
+      ctx.addIssue({ code: "custom", message: "Expected a Ukrainian phone number (+380…)" });
+      return z.NEVER;
+    }
+    return phone;
+  }),
+  homeAddress: optionalText(300),
+  registrationAddress: optionalText(300),
+  notes: optionalText(2000),
+};
+
 export const createStaffInput = z.object({
   name: z.string().trim().min(2).max(80),
   role: z.enum(["OWNER", "STAFF"]).default("STAFF"),
   permissions: z.array(z.enum(Object.values(Permission) as [string, ...string[]])).default([]),
+  ...profileFields,
 });
 
+async function assertUsernameFree(tx: Tx, username: string, exceptId?: string) {
+  const taken = await tx.staffUser.findFirst({ where: { telegramUsername: username, deletedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true } });
+  if (taken) throw new DomainError("CONFLICT", "This Telegram username is already in the team", { reason: "username_taken" });
+}
+
+const usernameTaken = (error: unknown): never => {
+  if (isUniqueViolation(error)) throw new DomainError("CONFLICT", "This Telegram username is already in the team", { reason: "username_taken" });
+  throw error;
+};
+
 /**
- * Owner creates a staff account (D-048). Returns the login and a generated password ONCE;
- * only the scrypt hash is stored. The staff member enters them in the admin bot.
+ * Owner creates a staff account (D-048). Without a Telegram username: the login and a generated password are
+ * returned ONCE (only the scrypt hash is stored) and the owner passes them on. With a username (D-089): no password
+ * yet — the admin bot makes one and sends it in the welcome when the person opens the bot (`welcomeNewStaff`).
  */
 export async function createStaffAccount(actor: Actor, raw: z.input<typeof createStaffInput>) {
   const input = parseInput(createStaffInput, raw);
   await authorize(actor, Permission.STAFF_MANAGE, "staff.create");
-  const password = generatePassword();
-  const passwordHash = await hashPassword(password);
+  const password = input.telegramUsername ? null : generatePassword();
+  const passwordHash = password ? await hashPassword(password) : null;
   return withTransaction(async (tx) => {
+    if (input.telegramUsername) await assertUsernameFree(tx, input.telegramUsername);
     const base = loginBase(input.name);
     let login = base;
     for (let i = 2; await tx.staffUser.findUnique({ where: { login } }); i++) login = `${base}${i}`;
+    const { name, role, permissions, ...profile } = input;
     const staff = await tx.staffUser.create({
-      data: { name: input.name, role: input.role, permissions: input.permissions, login, passwordHash, passwordSetAt: new Date() },
+      data: { name, role, permissions, login, passwordHash, passwordSetAt: password ? new Date() : null, ...profile },
     });
-    await audit(tx, actor, "staff.create", { type: "StaffUser", id: staff.id }, { login, role: input.role, permissions: input.permissions });
-    return { staffId: staff.id, login, password };
+    // No phone, address or notes in the audit log: the field names are enough.
+    await audit(tx, actor, "staff.create", { type: "StaffUser", id: staff.id }, { login, role, permissions, welcome: !!input.telegramUsername });
+    return { staffId: staff.id, login, password, welcome: input.telegramUsername ? ("pending" as const) : null, telegramUsername: staff.telegramUsername };
+  }).catch(usernameTaken);
+}
+
+export const updateStaffInput = z.object({ staffId: z.uuid(), name: z.string().trim().min(2).max(80).optional(), ...profileFields });
+
+/** The owner edits the person's card (D-089); only the fields sent change. */
+export async function updateStaffProfile(actor: Actor, raw: z.input<typeof updateStaffInput>) {
+  const { staffId, ...input } = parseInput(updateStaffInput, raw);
+  await authorize(actor, Permission.STAFF_MANAGE, "staff.update");
+  return withTransaction(async (tx) => {
+    const current = await tx.staffUser.findUnique({ where: { id: staffId } });
+    if (!current || current.deletedAt) throw new DomainError("NOT_FOUND", "Staff member not found");
+    const changes = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
+    if (changes.telegramUsername && changes.telegramUsername !== current.telegramUsername) await assertUsernameFree(tx, String(changes.telegramUsername), staffId);
+    if (Object.keys(changes).length === 0) return current;
+    const updated = await tx.staffUser.update({ where: { id: staffId }, data: changes });
+    await audit(tx, actor, "staff.update", { type: "StaffUser", id: staffId }, { fields: Object.keys(changes) });
+    return updated;
+  }).catch(usernameTaken);
+}
+
+/**
+ * «Надіслати привітання знову» (D-089): the person lost the welcome before logging in. The old password stops
+ * working; a new one comes in the next welcome, when the person writes to the admin bot.
+ */
+export async function resendStaffWelcome(actor: Actor, raw: { staffId: string }) {
+  const { staffId } = parseInput(z.object({ staffId: z.uuid() }), raw);
+  await authorize(actor, Permission.STAFF_MANAGE, "staff.resend_welcome");
+  const db = getPrisma();
+  const current = await db.staffUser.findUnique({ where: { id: staffId } });
+  if (!current || current.deletedAt) throw new DomainError("NOT_FOUND", "Staff member not found");
+  if (!current.telegramUsername) throw new DomainError("VALIDATION", "Add the Telegram username first", { reason: "no_username" });
+  if (current.telegramId !== null) throw new DomainError("CONFLICT", "Already logged in", { reason: "already_linked" });
+  await db.staffUser.update({
+    where: { id: staffId },
+    data: { passwordHash: null, passwordSetAt: null, welcomeSentAt: null, isActive: true, failedLoginAttempts: 0, lockedUntil: null },
   });
+  await audit(db, actor, "staff.resend_welcome", { type: "StaffUser", id: staffId });
+  return { welcome: "pending" as const };
+}
+
+const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** The welcome (owner 01.12.2026): name, position, login and password — nothing from the owner's notes. */
+export function staffWelcomeText(staff: { name: string; position: string | null; login: string }, password: string): string {
+  return [
+    `👋 Вітаємо в нашій команді, <b>${escapeHtml(staff.name)}</b>!`,
+    staff.position ? `Вас обрано на посаду: <b>${escapeHtml(staff.position)}</b>.` : "Раді, що ви з нами.",
+    "",
+    "🔐 Ваші дані для входу в цей бот:",
+    `Логін: <code>${escapeHtml(staff.login)}</code>`,
+    `Пароль: <code>${escapeHtml(password)}</code>`,
+    "",
+    "Введіть їх нижче: спочатку логін, потім пароль. Нікому їх не пересилайте.",
+  ].join("\n");
+}
+
+/**
+ * A person the owner added with this Telegram username writes to the admin bot for the first time (D-089):
+ * a password is made now, only its hash is stored, and the welcome with the login and password goes to this chat —
+ * once. Telegram does not let a bot write first, so this is the earliest moment. If sending fails, nothing changes
+ * and the next message tries again.
+ */
+export async function welcomeNewStaff(
+  from: { id: number; username?: string | null },
+  send: (text: string) => Promise<unknown>,
+  now = new Date(),
+): Promise<boolean> {
+  const username = from.username ? normalizeTelegramUsername(from.username) : null;
+  if (!username) return false;
+  const db = getPrisma();
+  const staff = await db.staffUser.findFirst({
+    where: { telegramUsername: username, deletedAt: null, isActive: true, telegramId: null, passwordHash: null, login: { not: null } },
+  });
+  if (!staff?.login) return false;
+  const password = generatePassword();
+  const claimed = await db.staffUser.updateMany({
+    where: { id: staff.id, passwordHash: null, telegramId: null, deletedAt: null },
+    data: { passwordHash: await hashPassword(password), passwordSetAt: now, welcomeSentAt: now, failedLoginAttempts: 0, lockedUntil: null },
+  });
+  if (claimed.count !== 1) return false; // another update of the same person got here first
+  try {
+    await send(staffWelcomeText({ name: staff.name, position: staff.position, login: staff.login }, password));
+  } catch (error) {
+    await db.staffUser.updateMany({ where: { id: staff.id, welcomeSentAt: now }, data: { passwordHash: null, passwordSetAt: null, welcomeSentAt: null } });
+    throw error;
+  }
+  await audit(db, SYSTEM_ACTOR, "staff.welcome_sent", { type: "StaffUser", id: staff.id }, { telegramId: String(from.id) });
+  return true;
 }
 
 /** New password; the Telegram binding is removed so the person must log in again. */

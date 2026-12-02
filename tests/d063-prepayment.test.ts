@@ -66,13 +66,13 @@ describe("«Завдаток» per costume and in orders (D-063)", () => {
     expect((b.pricingSnapshot as { prepaymentAmount: number }).prepaymentAmount).toBe(40_000);
     const n = await db().notification.findFirstOrThrow({ where: { bookingId, templateKey: "booking.confirmed" } });
     const msg = await renderClientNotification(db(), { templateKey: n.templateKey, payload: n.payload, bookingId, locale: "uk" });
-    expect(plain(msg!.text)).toContain("💰 Завдаток: <b>400 ₴</b> — сплачується при замовленні, решта — при отриманні.");
+    expect(plain(msg!.text)).toContain("💰 Передоплата: <b>400 ₴</b> — сплачується при замовленні, решта — при отриманні.");
   });
 
   it("«Завдаток отримано»: 400 ₴ → 300 ₴ rent + 100 ₴ deposit; once; the cards show it", async () => {
     const { owner, bookingId } = await setup();
     let card = plain(renderCard((await getAdminBooking(owner, bookingId))!));
-    expect(card).toContain("💰 Завдаток 400 ₴ · очікуємо 400 ₴");
+    expect(card).toContain("💰 Передоплата 400 ₴ · очікуємо 400 ₴");
 
     const res = await recordPrepayment(owner, { bookingId, amount: 40_000, method: "CARD_TRANSFER", idempotencyKey: "prepay-0001" });
     expect(res).toMatchObject({ replayed: false, rentPart: 30_000, depositPart: 10_000 });
@@ -88,7 +88,7 @@ describe("«Завдаток» per costume and in orders (D-063)", () => {
     expect(data.booking.paymentStatus).toBe("PAID");
     expect(prepaymentDue(data.booking.prepaymentAmount, data.balances)).toBe(0);
     card = plain(renderCard(data));
-    expect(card).toContain("💰 Завдаток 400 ₴ · отримано ✅");
+    expect(card).toContain("💰 Передоплата 400 ₴ · отримано ✅");
   });
 
   it("dates keep it, a new composition recalculates it, the owner can change it in the order", async () => {

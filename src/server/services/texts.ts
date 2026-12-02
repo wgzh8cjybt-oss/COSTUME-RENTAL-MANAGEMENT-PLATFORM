@@ -58,10 +58,10 @@ export async function setPublicText(actor: Actor, raw: { key: string; value: str
  */
 export const EXAMPLE_TERMS: Record<PublicTextKey, string> = {
   "terms.rental": [
-    "• Ціна за добу та застава вказані в картці костюма, підсумок — у кошику перед оформленням.",
+    "• Ціна за добу та завдаток вказані в картці костюма, підсумок — у кошику перед оформленням.",
     "• Бронювання підтверджується одразу, якщо костюм вільний на ваші дати: за вами закріплюється конкретний костюм.",
     "• Термін оренди — з дати отримання до дати повернення, які ви обираєте при оформленні.",
-    "• Оплату оренди та заставу вносите до отримання костюма — як саме, підкажемо в чаті.",
+    "• Оплату оренди та завдаток вносите до отримання костюма — як саме, підкажемо в чаті.",
     "• Плани змінилися? Напишіть нам у «Підтримку» — допоможемо змінити дати або скасувати бронювання.",
   ].join("\n"),
   "terms.return": [
@@ -72,9 +72,9 @@ export const EXAMPLE_TERMS: Record<PublicTextKey, string> = {
     "• Не встигаєте вчасно? Напишіть нам заздалегідь — домовимося.",
   ].join("\n"),
   "terms.deposit": [
-    "• Застава — гарантія збереження костюма, а не оплата оренди. Її розмір вказано в картці костюма.",
-    "• Після повернення ми перевіряємо комплектність і стан костюма та повертаємо заставу.",
-    "• Якщо костюм пошкоджено, сильно забруднено або бракує деталей, частину застави можемо утримати на ремонт, чистку чи заміну — суму й причину повідомимо.",
+    "• Завдаток — гарантія збереження костюма, а не оплата оренди. Його розмір вказано в картці костюма.",
+    "• Після повернення ми перевіряємо комплектність і стан костюма та повертаємо завдаток.",
+    "• Якщо костюм пошкоджено, сильно забруднено або бракує деталей, частину завдатку можемо утримати на ремонт, чистку чи заміну — суму й причину повідомимо.",
   ].join("\n"),
   "terms.delivery": [
     "• Самовивіз — за адресою та в час, які ви обираєте при оформленні.",
@@ -95,5 +95,45 @@ export async function fillExampleTerms(): Promise<{ filled: PublicTextKey[] }> {
     for (const key of filled) await tx.textEntry.create({ data: { key, locale: "uk", value: EXAMPLE_TERMS[key] } });
     await audit(tx, SYSTEM_ACTOR, EXAMPLE_MARKER, null, { filled, reason: "owner 01.12.2026: пропиши условия, хотя бы пример" });
     return { filled };
+  });
+}
+
+/**
+ * The example terms as first written (D-081), with «застава». Owner 01.12.2026 (D-087): «Або застава, або завдаток.
+ * У нас что-то одно. Я предлагаю завдаток» — kept only to recognise an untouched example in the database.
+ */
+const EXAMPLE_TERMS_WITH_ZASTAVA: Partial<Record<PublicTextKey, string>> = {
+  "terms.rental": EXAMPLE_TERMS["terms.rental"]
+    .replace("Ціна за добу та завдаток вказані", "Ціна за добу та застава вказані")
+    .replace("Оплату оренди та завдаток вносите", "Оплату оренди та заставу вносите"),
+  "terms.deposit": [
+    "• Застава — гарантія збереження костюма, а не оплата оренди. Її розмір вказано в картці костюма.",
+    "• Після повернення ми перевіряємо комплектність і стан костюма та повертаємо заставу.",
+    "• Якщо костюм пошкоджено, сильно забруднено або бракує деталей, частину застави можемо утримати на ремонт, чистку чи заміну — суму й причину повідомимо.",
+  ].join("\n"),
+};
+
+const ZAVDATOK_MARKER = "texts.example_terms_zavdatok";
+
+/**
+ * Once per database (D-087): an example text nobody edited gets the «завдаток» wording. A text the owner wrote
+ * stays as written — `kept` lists the ones that still say «застав…» so the log shows what to look at.
+ */
+export async function rewordExampleTerms(): Promise<{ reworded: PublicTextKey[]; kept: PublicTextKey[] }> {
+  return getPrisma().$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('example-terms'))`;
+    if (await tx.auditLog.findFirst({ where: { action: ZAVDATOK_MARKER }, select: { id: true } })) return { reworded: [], kept: [] };
+    const rows = await tx.textEntry.findMany({ where: { key: { in: [...PUBLIC_TEXT_KEYS] }, locale: "uk" } });
+    const reworded: PublicTextKey[] = [];
+    const kept: PublicTextKey[] = [];
+    for (const row of rows) {
+      const key = row.key as PublicTextKey;
+      if (EXAMPLE_TERMS_WITH_ZASTAVA[key] === row.value) {
+        await tx.textEntry.update({ where: { key_locale: { key, locale: "uk" } }, data: { value: EXAMPLE_TERMS[key] } });
+        reworded.push(key);
+      } else if (/застав/i.test(row.value)) kept.push(key);
+    }
+    await audit(tx, SYSTEM_ACTOR, ZAVDATOK_MARKER, null, { reworded, kept, reason: "owner 01.12.2026: одне поняття — завдаток" });
+    return { reworded, kept };
   });
 }

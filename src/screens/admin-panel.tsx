@@ -8,7 +8,7 @@ import { confirmDialog, haptic } from "@/client/telegram";
 import { hoursList, notificationLabel } from "@/i18n/notification-labels";
 import { normalizeUaPhone } from "@/lib/phone";
 import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, InfoTip, Notice, Row, Section, Sheet, Skeleton, TextArea, TextInput, cx } from "@/ui/kit";
-import { openExternal } from "@/client/telegram";
+import { openExternal, openTelegram } from "@/client/telegram";
 import { NP_STATUS_TEXT, NpConnectionBlock, NpCreateSheet, NpDocBlock, NpPlacePicker, type NpDoc, type NpPlace, type NpStatus } from "./admin-np";
 
 /** Panel building blocks: login, roles, order actions, team, business settings (D-057). */
@@ -36,8 +36,11 @@ function apiError(e: unknown): string {
     case "WAYBILL_REQUIRED": return "Спочатку додайте ТТН.";
     case "AMOUNT_EXCEEDS_BALANCE": return "Сума більша за доступний залишок.";
     case "INVALID_TRANSITION": return "Цей крок зараз недоступний.";
-    case "VALIDATION": return "Перевірте введені дані.";
-    case "CONFLICT": return "Конфлікт: дані змінилися, оновіть сторінку.";
+    case "VALIDATION": return reason === "no_username" ? "Спершу вкажіть Telegram-юзернейм працівника." : "Перевірте введені дані.";
+    case "CONFLICT":
+      if (reason === "username_taken") return "Цей Telegram-юзернейм уже є в команді.";
+      if (reason === "already_linked") return "Працівник уже увійшов — привітання не потрібне.";
+      return "Конфлікт: дані змінилися, оновіть сторінку.";
     case "NETWORK": return "Немає зʼєднання.";
     default: return err.message || "Помилка.";
   }
@@ -326,7 +329,6 @@ function PricesForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolea
   const [perDay, setPerDay] = useState(uahText(Math.round(b.rentAmount / days)));
   const [rent, setRent] = useState(uahText(b.rentAmount));
   const [deposit, setDeposit] = useState(uahText(b.depositAmount));
-  const [prepayment, setPrepayment] = useState(uahText(b.prepaymentAmount));
   const [reason, setReason] = useState("");
   const onPerDay = (v: string) => {
     setPerDay(v);
@@ -336,16 +338,15 @@ function PricesForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolea
     setRent(v);
     if (isUah(v)) setPerDay(uahText(Math.round(kop(v) / days)));
   };
-  const valid = isUah(rent) && isUah(deposit) && isUah(prepayment) && reason.trim().length >= 3;
-  const changed = valid && (kop(rent) !== b.rentAmount || kop(deposit) !== b.depositAmount || kop(prepayment) !== b.prepaymentAmount);
+  const valid = isUah(rent) && isUah(deposit) && reason.trim().length >= 3;
+  const changed = valid && (kop(rent) !== b.rentAmount || kop(deposit) !== b.depositAmount);
   const submit = async () => {
-    if (!(await confirmDialog(`Змінити ціни замовлення ${b.number}? Оренда ${rent} ₴, застава ${deposit} ₴, завдаток ${prepayment} ₴. Клієнт отримає сповіщення.`))) return;
+    if (!(await confirmDialog(`Змінити ціни замовлення ${b.number}? Оренда ${rent} ₴, завдаток ${deposit} ₴. Клієнт отримає сповіщення.`))) return;
     await onSubmit(
       {
         type: "prices",
         ...(kop(rent) !== b.rentAmount ? { rentAmount: kop(rent) } : {}),
         ...(kop(deposit) !== b.depositAmount ? { depositAmount: kop(deposit) } : {}),
-        ...(kop(prepayment) !== b.prepaymentAmount ? { prepaymentAmount: kop(prepayment) } : {}),
         reason: reason.trim(),
       },
       "Ціни замовлення змінено, клієнт отримає сповіщення.",
@@ -356,13 +357,12 @@ function PricesForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolea
       <Card className="space-y-3">
         {manual && <p className="text-sm text-hint">✏️ Змінено вручну: {manual.reason}</p>}
         {!open ? (
-          <Button variant="secondary" block disabled={busy} onClick={() => setOpen(true)}>✏️ Змінити ціну за добу, оренду, заставу або завдаток</Button>
+          <Button variant="secondary" block disabled={busy} onClick={() => setOpen(true)}>✏️ Змінити ціну за добу, оренду або завдаток</Button>
         ) : (
           <>
             <Field label="Ціна за добу (за все замовлення), грн"><TextInput inputMode="decimal" value={perDay} onChange={(e) => onPerDay(e.target.value)} /></Field>
             <Field label={`Оренда разом за ${days} ${dobyUk(days, true)}, грн`}><TextInput inputMode="decimal" value={rent} onChange={(e) => onRent(e.target.value)} /></Field>
-            <Field label="Застава разом, грн"><TextInput inputMode="decimal" value={deposit} onChange={(e) => setDeposit(e.target.value)} /></Field>
-            <Field label="Завдаток разом, грн"><TextInput inputMode="decimal" value={prepayment} onChange={(e) => setPrepayment(e.target.value)} /></Field>
+            <Field label="Завдаток разом, грн"><TextInput inputMode="decimal" value={deposit} onChange={(e) => setDeposit(e.target.value)} /></Field>
             <Field label="Причина (бачить лише команда)"><TextInput value={reason} onChange={(e) => setReason(e.target.value)} placeholder="напр. знижка постійному клієнту" /></Field>
             {!valid && (rent !== "" || deposit !== "") && reason.trim().length >= 3 && (
               <p className="px-1 text-xs text-danger">Суми — числа, до копійок: «1436,50».</p>
@@ -370,7 +370,7 @@ function PricesForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolea
             <Button block disabled={!changed || busy} onClick={submit}>Зберегти нові ціни</Button>
             <Button variant="ghost" block disabled={busy} onClick={() => setOpen(false)}>Скасувати</Button>
             <p className="text-xs text-hint">
-              Різниця в оренді записується в облік як коригування. Застава розподіляється між костюмами. Якщо потім
+              Різниця в оренді записується в облік як коригування. Завдаток розподіляється між костюмами. Якщо потім
               перенести дати — збережеться ця ціна за добу; якщо змінити склад — ціни порахуються заново з каталогу.
             </p>
           </>
@@ -387,11 +387,11 @@ function MoneyForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolean
     // A purchase: only its payment (no deposit, no prepayment, D-066).
     ? [{ type: "payment", label: "Оплата покупки", suggested: suggested.payment }]
     : [
-    ...(suggested.prepayment > 0 ? [{ type: "prepayment", label: "Завдаток отримано", suggested: suggested.prepayment }] : []),
+    ...(suggested.prepayment > 0 ? [{ type: "prepayment", label: "Передоплата отримана", suggested: suggested.prepayment }] : []),
     { type: "payment", label: "Оплата оренди", suggested: suggested.payment },
-    { type: "deposit", label: "Застава отримана", suggested: suggested.deposit },
+    { type: "deposit", label: "Завдаток отримано", suggested: suggested.deposit },
     ...(finance && suggested.depositHeld > 0
-      ? [{ type: "depositRefund", label: "Повернути заставу", suggested: suggested.depositHeld }, { type: "depositWithhold", label: "Утримати із застави", suggested: suggested.depositHeld }]
+      ? [{ type: "depositRefund", label: "Повернути завдаток", suggested: suggested.depositHeld }, { type: "depositWithhold", label: "Утримати із завдатку", suggested: suggested.depositHeld }]
       : []),
   ];
   const [type, setType] = useState(kinds[0]!.type);
@@ -407,7 +407,7 @@ function MoneyForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolean
   };
   const valid = kop(amount) > 0 && (type !== "depositWithhold" || reason.trim().length >= 3);
   const submit = async () => {
-    if (type === "depositWithhold" && !(await confirmDialog(`Утримати ${amount} ₴ із застави?`))) return;
+    if (type === "depositWithhold" && !(await confirmDialog(`Утримати ${amount} ₴ із завдатку?`))) return;
     const ok = await onSubmit(
       { type, amount: kop(amount), idempotencyKey: key, ...(type === "depositWithhold" ? { reason } : { method }) },
       `${current.label}: ${amount} ₴ — зафіксовано.`,
@@ -436,9 +436,9 @@ function MoneyForm({ data, busy, onSubmit }: { data: PanelBooking; busy: boolean
         <Button block disabled={!valid || busy} onClick={submit}>Зафіксувати</Button>
         <p className="text-xs text-hint">
           {type === "prepayment"
-            ? "Завдаток зараховується в оплату: спочатку оренда, решта — у заставу. "
+            ? "Передоплата зараховується в оплату: спочатку оренда, решта — у завдаток. "
             : ""}
-          Застава — не дохід: обліковується окремо. Повторне натискання не створить дубль.
+          Завдаток — не дохід: обліковується окремо. Повторне натискання не створить дубль.
         </p>
       </Card>
     </Section>
@@ -854,7 +854,7 @@ function WaybillSection({ draft: d, number, parcel, form, busy, onSaveCard, onNp
         {unpaid > 0 && (
           <Notice tone="warn">
             Перед відправкою перевірте оплату. Ще не сплачено:{" "}
-            {[d.unpaid.charge > 0 && `${rental ? "оренда" : "покупка"} ${formatMoney(d.unpaid.charge)}`, d.unpaid.deposit > 0 && `застава ${formatMoney(d.unpaid.deposit)}`]
+            {[d.unpaid.charge > 0 && `${rental ? "оренда" : "покупка"} ${formatMoney(d.unpaid.charge)}`, d.unpaid.deposit > 0 && `завдаток ${formatMoney(d.unpaid.deposit)}`]
               .filter(Boolean)
               .join(", ")}
             .
@@ -880,7 +880,7 @@ function WaybillSection({ draft: d, number, parcel, form, busy, onSaveCard, onNp
           <Row label="Опис" value={value("description", d.parcel.description)} />
           <Row label="Кількість" value={<span className="font-medium">{d.parcel.pieces} шт.</span>} />
           <Row
-            label={d.parcel.declaredFrom === "SALE" ? "Оголошена вартість (ціна покупки)" : "Оголошена вартість (застава)"}
+            label={d.parcel.declaredFrom === "SALE" ? "Оголошена вартість (ціна покупки)" : "Оголошена вартість (завдаток)"}
             value={value("declaredValue", d.parcel.declaredValue !== null ? formatMoney(d.parcel.declaredValue) : null, {
               copyAs: d.parcel.declaredValue !== null ? String(d.parcel.declaredValue / 100) : undefined, empty: "вкажіть вручну",
             })}
@@ -1041,6 +1041,9 @@ type StaffRow = {
   id: string; name: string; role: string; permissions: string[]; login: string | null; isActive: boolean; linked: boolean; lastLoginAt: string | null; isSelf: boolean;
   /** Only the owner sees «Видалити» (D-068); never for themselves or the main owner. */
   canDelete: boolean;
+  /** D-089: the username and the position go into the welcome; the rest is for the owner only. */
+  telegramUsername: string | null; position: string | null; phone: string | null; homeAddress: string | null;
+  registrationAddress: string | null; notes: string | null; welcomeSentAt: string | null; welcomePending: boolean;
 };
 
 function Credentials({ login, password, onClose }: { login: string; password: string; onClose: () => void }) {
@@ -1056,22 +1059,163 @@ function Credentials({ login, password, onClose }: { login: string; password: st
   );
 }
 
-export function TeamBody() {
-  const query = useFetch<{ staff: StaffRow[] }>("/api/admin/staff");
-  const [name, setName] = useState("");
-  const [role, setRole] = useState("STAFF");
-  const [creds, setCreds] = useState<{ login: string; password: string } | null>(null);
+const USERNAME_RE = /^[a-z][a-z0-9_]{3,31}$/;
+/** «@Max_Koval», «t.me/max_koval» → «max_koval» (the server does the same). */
+const cleanUsername = (v: string) => v.trim().replace(/^(https?:\/\/)?(www\.)?(t\.me|telegram\.me)\//i, "").replace(/^@/, "").toLowerCase();
+
+type ProfileDraft = { name: string; telegramUsername: string; position: string; phone: string; homeAddress: string; registrationAddress: string; notes: string };
+const EMPTY_PROFILE: ProfileDraft = { name: "", telegramUsername: "", position: "", phone: "", homeAddress: "", registrationAddress: "", notes: "" };
+const draftOf = (s: StaffRow): ProfileDraft => ({
+  name: s.name, telegramUsername: s.telegramUsername ? `@${s.telegramUsername}` : "", position: s.position ?? "", phone: s.phone ?? "",
+  homeAddress: s.homeAddress ?? "", registrationAddress: s.registrationAddress ?? "", notes: s.notes ?? "",
+});
+
+function profileProblem(d: ProfileDraft): string | null {
+  if (d.name.trim().length < 2) return "Вкажіть прізвище та імʼя.";
+  const u = cleanUsername(d.telegramUsername);
+  if (u && !USERNAME_RE.test(u)) return "Telegram-юзернейм — як у профілі Telegram: латиниця, цифри й _, від 4 до 32 символів.";
+  if (d.phone.trim() && !normalizeUaPhone(d.phone)) return "Телефон — український номер: +380…";
+  return null;
+}
+
+/** What goes to the server: "" clears a field; the username without «@». */
+const profilePayload = (d: ProfileDraft) => ({
+  name: d.name.trim(), telegramUsername: cleanUsername(d.telegramUsername), position: d.position, phone: d.phone,
+  homeAddress: d.homeAddress, registrationAddress: d.registrationAddress, notes: d.notes,
+});
+
+function ProfileFields({ draft, set }: { draft: ProfileDraft; set: (k: keyof ProfileDraft, v: string) => void }) {
+  return (
+    <>
+      <Field label="Прізвище та імʼя"><TextInput value={draft.name} onChange={(e) => set("name", e.target.value)} placeholder="Коваль Максим" /></Field>
+      <Field label="Telegram-юзернейм">
+        <TextInput
+          value={draft.telegramUsername}
+          onChange={(e) => set("telegramUsername", e.target.value)}
+          placeholder="@username"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+        />
+      </Field>
+      <Field label="Посада"><TextInput value={draft.position} onChange={(e) => set("position", e.target.value)} placeholder="напр. менеджер з видачі" /></Field>
+      <p className="px-1 pt-1 text-sm font-semibold">🔒 Лише для вас — працівник цього не отримає</p>
+      <Field label="Телефон"><TextInput inputMode="tel" value={draft.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+380 67 123 45 67" /></Field>
+      <Field label="Адреса проживання"><TextInput value={draft.homeAddress} onChange={(e) => set("homeAddress", e.target.value)} /></Field>
+      <Field label="Місце реєстрації (прописка)"><TextInput value={draft.registrationAddress} onChange={(e) => set("registrationAddress", e.target.value)} /></Field>
+      <Field label="Нотатки"><TextArea rows={3} value={draft.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
+    </>
+  );
+}
+
+/** «📨 Надіслати посилання на бот»: Telegram's share sheet — the owner picks the person's chat (D-089). */
+function ShareBotLink({ botLink, name }: { botLink: string | null; name: string }) {
+  if (!botLink) return <p className="text-xs text-hint">Адмін-бот ще не налаштовано — посилання зʼявиться, коли його підключать.</p>;
+  const text = "Привіт! Це бот нашої команди — відкрий і натисни «Старт»: там чекає привітання з даними для входу.";
+  return (
+    <Button variant="secondary" block onClick={() => openTelegram(`https://t.me/share/url?url=${encodeURIComponent(botLink)}&text=${encodeURIComponent(text)}`)}>
+      📨 Надіслати {name} посилання на бот
+    </Button>
+  );
+}
+
+function StaffStatus({ s, botLink, onWelcomeAgain }: { s: StaffRow; botLink: string | null; onWelcomeAgain: () => void }) {
+  if (!s.isActive) return <p className="text-sm text-hint">⛔ вимкнено</p>;
+  if (s.linked) return <p className="text-sm text-hint">✅ увійшов{s.lastLoginAt ? ` ${formatDateTime(s.lastLoginAt)}` : ""}</p>;
+  if (s.welcomePending) {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm">
+          ⏳ Чекаємо, поки <b>@{s.telegramUsername}</b> відкриє адмін-бот і натисне «Старт» — тоді бот надішле привітання з посадою, логіном і паролем.
+        </p>
+        <ShareBotLink botLink={botLink} name={s.name} />
+      </div>
+    );
+  }
+  if (s.welcomeSentAt) {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm text-hint">✉️ Привітання з логіном і паролем надіслано {formatDateTime(s.welcomeSentAt)}, ще не увійшов.</p>
+        <Button variant="secondary" block onClick={onWelcomeAgain}>🔁 Надіслати привітання знову</Button>
+      </div>
+    );
+  }
+  return <p className="text-sm text-hint">ще не входив</p>;
+}
+
+function StaffEditor({ s, onSaved, onCancel }: { s: StaffRow; onSaved: () => void; onCancel: () => void }) {
+  const [draft, setDraft] = useState<ProfileDraft>(() => draftOf(s));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const create = async () => {
+  const set = (k: keyof ProfileDraft, v: string) => setDraft((d) => ({ ...d, [k]: v }));
+  const save = async () => {
+    const problem = profileProblem(draft);
+    if (problem) return setError(problem);
+    const before = profilePayload(draftOf(s));
+    const after = profilePayload(draft);
+    const changed = Object.fromEntries(Object.entries(after).filter(([k, v]) => before[k as keyof typeof before] !== v));
+    if (Object.keys(changed).length === 0) return onCancel();
     setBusy(true);
     setError(null);
     try {
-      const res = await api.post<{ login: string; password: string }>("/api/admin/staff", {
-        name: name.trim(), role: role === "OWNER" ? "OWNER" : "STAFF", permissions: role === "FIN" ? ["finance"] : [],
+      await api.patch(`/api/admin/staff/${s.id}`, changed);
+      haptic("success");
+      onSaved();
+    } catch (e) {
+      setError(apiError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-3 border-t border-line pt-3">
+      <ProfileFields draft={draft} set={set} />
+      {error && <Notice tone="danger">{error}</Notice>}
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="secondary" disabled={busy} onClick={onCancel}>Скасувати</Button>
+        <Button loading={busy} onClick={save}>Зберегти</Button>
+      </div>
+    </div>
+  );
+}
+
+function PrivateDetails({ s }: { s: StaffRow }) {
+  const rows: Array<[string, string | null]> = [["Телефон", s.phone], ["Адреса", s.homeAddress], ["Прописка", s.registrationAddress], ["Нотатки", s.notes]];
+  const filled = rows.filter(([, v]) => v);
+  if (filled.length === 0) return null;
+  return (
+    <div className="rounded-2xl bg-bg px-3 py-2 text-sm">
+      {filled.map(([label, value]) => (
+        <p key={label} className="whitespace-pre-line"><span className="text-hint">{label}:</span> {label === "Телефон" ? <a className="text-accent" href={`tel:${value}`}>{value}</a> : value}</p>
+      ))}
+    </div>
+  );
+}
+
+export function TeamBody() {
+  const query = useFetch<{ staff: StaffRow[]; botLink: string | null }>("/api/admin/staff");
+  const [draft, setDraft] = useState<ProfileDraft>(EMPTY_PROFILE);
+  const [role, setRole] = useState("STAFF");
+  const [creds, setCreds] = useState<{ login: string; password: string } | null>(null);
+  const [welcome, setWelcome] = useState<{ name: string; username: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const set = (k: keyof ProfileDraft, v: string) => setDraft((d) => ({ ...d, [k]: v }));
+  const create = async () => {
+    const problem = profileProblem(draft);
+    if (problem) return setError(problem);
+    setBusy(true);
+    setError(null);
+    setWelcome(null);
+    try {
+      const res = await api.post<{ login: string; password: string | null; telegramUsername: string | null }>("/api/admin/staff", {
+        ...profilePayload(draft), role: role === "OWNER" ? "OWNER" : "STAFF", permissions: role === "FIN" ? ["finance"] : [],
       });
-      setCreds(res);
-      setName("");
+      if (res.password) setCreds({ login: res.login, password: res.password });
+      else if (res.telegramUsername) setWelcome({ name: draft.name.trim(), username: res.telegramUsername });
+      haptic("success");
+      setDraft(EMPTY_PROFILE);
       query.reload();
     } catch (e) {
       setError(apiError(e));
@@ -1080,11 +1224,14 @@ export function TeamBody() {
     }
   };
   const [done, setDone] = useState<string | null>(null);
-  const staffAction = async (s: StaffRow, action: "reset" | "deactivate" | "delete") => {
+  const staffAction = async (s: StaffRow, action: "reset" | "deactivate" | "delete" | "welcome") => {
     const q = {
-      reset: `Видати ${s.name} новий пароль? Старий перестане діяти.`,
+      reset: s.welcomePending
+        ? `Показати пароль для ${s.name} вам? Тоді бот не надішле його в привітанні — передасте самі.`
+        : `Видати ${s.name} новий пароль? Старий перестане діяти.`,
       deactivate: `Вимкнути доступ для ${s.name}? Потім його можна повернути кнопкою «Новий пароль».`,
       delete: `Видалити ${s.name} з команди назавжди? Доступ зникне одразу, логін звільниться. Історія замовлень і дій збережеться. Повернути можна лише новим обліковим записом.`,
+      welcome: `Надіслати ${s.name} привітання знову? Старий пароль перестане діяти, новий прийде в привітанні, щойно @${s.telegramUsername} напише боту.`,
     }[action];
     if (!(await confirmDialog(q))) return;
     setError(null);
@@ -1093,6 +1240,7 @@ export function TeamBody() {
       const res = await api.post<{ login?: string; password?: string }>(`/api/admin/staff/${s.id}`, { action });
       if (res.login && res.password) setCreds({ login: res.login, password: res.password });
       if (action === "delete") setDone(`${s.name} видалено з команди.`);
+      if (action === "welcome") setDone(`Готово: щойно @${s.telegramUsername} напише адмін-боту, він отримає нове привітання з логіном і паролем.`);
       haptic("success");
       query.reload();
     } catch (e) {
@@ -1101,9 +1249,21 @@ export function TeamBody() {
   };
   if (query.error) return <ErrorState onRetry={query.reload} />;
   if (!query.data) return <Skeleton className="h-40" />;
+  const botLink = query.data.botLink;
   return (
     <div className="space-y-4">
       {creds && <Credentials {...creds} onClose={() => setCreds(null)} />}
+      {welcome && (
+        <Card className="space-y-2 ring-2 ring-accent">
+          <p className="font-semibold">✅ {welcome.name} — у команді</p>
+          <p className="text-sm">
+            Щойно <b>@{welcome.username}</b> відкриє адмін-бот і натисне «Старт», бот надішле привітання з посадою, логіном і паролем.
+            Telegram не дозволяє боту написати першим — надішліть людині посилання на бот:
+          </p>
+          <ShareBotLink botLink={botLink} name={welcome.name} />
+          <Button variant="ghost" block onClick={() => setWelcome(null)}>Готово</Button>
+        </Card>
+      )}
       {error && <Notice tone="danger">{error}</Notice>}
       {done && <Notice tone="ok">{done}</Notice>}
       <ul className="space-y-3">
@@ -1114,14 +1274,19 @@ export function TeamBody() {
                 <p className="font-semibold">{s.name}{s.isSelf ? " (ви)" : ""}</p>
                 <Badge tone={s.role === "OWNER" ? "accent" : "neutral"}>{roleLabel(s.role, s.permissions)}</Badge>
               </div>
+              {s.position && <p className="text-sm">💼 {s.position}</p>}
               <p className="text-sm text-hint">
-                {s.login ? `Логін: ${s.login} · ` : ""}
-                {!s.isActive ? "⛔ вимкнено" : s.linked ? `✅ увійшов${s.lastLoginAt ? ` ${formatDateTime(s.lastLoginAt)}` : ""}` : "ще не входив"}
+                {[s.telegramUsername && `@${s.telegramUsername}`, s.login && `логін: ${s.login}`].filter(Boolean).join(" · ")}
               </p>
-              {!s.isSelf && (
+              <StaffStatus s={s} botLink={botLink} onWelcomeAgain={() => staffAction(s, "welcome")} />
+              <PrivateDetails s={s} />
+              {editing === s.id ? (
+                <StaffEditor s={s} onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); query.reload(); }} />
+              ) : (
                 <div className="grid grid-cols-2 gap-2">
-                  <Button variant="secondary" onClick={() => staffAction(s, "reset")}>Новий пароль</Button>
-                  {s.isActive && <Button variant="danger" onClick={() => staffAction(s, "deactivate")}>Вимкнути</Button>}
+                  <Button variant="secondary" className={cx(s.isSelf && "col-span-2")} onClick={() => setEditing(s.id)}>✏️ Змінити дані</Button>
+                  {!s.isSelf && <Button variant="secondary" onClick={() => staffAction(s, "reset")}>{s.welcomePending ? "Пароль — мені" : "Новий пароль"}</Button>}
+                  {!s.isSelf && s.isActive && <Button variant="danger" className="col-span-2" onClick={() => staffAction(s, "deactivate")}>Вимкнути</Button>}
                   {s.canDelete && (
                     <Button variant="danger" className="col-span-2 border border-danger/40 bg-transparent" onClick={() => staffAction(s, "delete")}>🗑 Видалити з команди</Button>
                   )}
@@ -1133,17 +1298,21 @@ export function TeamBody() {
       </ul>
       <Section title="Додати до команди">
         <Card className="space-y-3">
-          <Field label="Імʼя"><TextInput value={name} onChange={(e) => setName(e.target.value)} placeholder="Марія Коваль" /></Field>
+          <ProfileFields draft={draft} set={set} />
           <div className="flex flex-wrap gap-2">
             {[["STAFF", "Працівник"], ["FIN", "Працівник · фінанси"], ["OWNER", "Власник"]].map(([v, l]) => (
               <Chip key={v} active={role === v} onClick={() => setRole(v!)}>{l}</Chip>
             ))}
           </div>
           <p className="text-xs text-hint">
-            Працівник: замовлення, видача, повернення, огляд, прийом оплат. «Фінанси»: ще повернення й утримання застав, суми.
+            Працівник: замовлення, видача, повернення, огляд, прийом оплат. «Фінанси»: ще повернення й утримання завдатків, суми.
             Власник: усе, включно з каталогом, налаштуваннями й командою.
           </p>
-          <Button block loading={busy} disabled={name.trim().length < 2} onClick={create}>Створити логін і пароль</Button>
+          <p className="text-xs text-hint">
+            З юзернеймом: бот сам надішле людині привітання з посадою, логіном і паролем, щойно вона відкриє адмін-бот. Без юзернейма —
+            логін і пароль покажемо вам один раз, передасте самі.
+          </p>
+          <Button block loading={busy} disabled={draft.name.trim().length < 2} onClick={create}>Створити</Button>
         </Card>
       </Section>
     </div>
@@ -1184,7 +1353,7 @@ export function ProfileCard({ me, onLogout }: { me: Me; onLogout: () => void }) 
         {me.staff.role === "OWNER"
           ? "Повний доступ: замовлення, гроші, каталог, налаштування, команда."
           : me.can.finance
-            ? "Доступ: замовлення, видача/повернення, оплати й застави."
+            ? "Доступ: замовлення, видача/повернення, оплати й завдатки."
             : "Доступ: замовлення, видача/повернення, огляд, прийом оплат."}
       </p>
       {!me.ownerBootstrap && (
@@ -1228,7 +1397,7 @@ export function BusinessSettings() {
   );
 }
 
-const TERMS: Array<[string, string]> = [["terms.rental", "Оренда"], ["terms.return", "Повернення"], ["terms.deposit", "Застава"], ["terms.delivery", "Доставка"]];
+const TERMS: Array<[string, string]> = [["terms.rental", "Оренда"], ["terms.return", "Повернення"], ["terms.deposit", "Завдаток"], ["terms.delivery", "Доставка"]];
 
 /** «Умови для клієнтів» (D-081): the four texts customers see on the «Умови» tab of the catalog. */
 function TermsEditor() {
@@ -1261,7 +1430,7 @@ function TermsForm({ texts, reload }: { texts: Record<string, string | null>; re
   return (
     <Section title="Умови для клієнтів">
       <Card className="space-y-3">
-        <p className="text-sm text-hint">Що клієнти бачать у вкладці «Умови» каталогу. Ціни й застави — у картках костюмів, тут їх не дублюйте.</p>
+        <p className="text-sm text-hint">Що клієнти бачать у вкладці «Умови» каталогу. Ціни й завдатки — у картках костюмів, тут їх не дублюйте.</p>
         {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
         {TERMS.map(([key, label]) => (
           <Field key={key} label={label}>

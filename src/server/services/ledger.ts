@@ -243,7 +243,7 @@ export async function recordPrepayment(actor: Actor, raw: z.input<typeof recordP
     if (replay) return { balances: await refreshMoneyStatus(tx, booking.id), replayed: true, rentPart: replay.rentPart, depositPart: replay.depositPart };
     assertNotCancelled(booking);
     const posted = await postOrderPayment(tx, actor, booking, {
-      amount: input.amount, method: input.method, key, reason: "prepayment", comment: input.comment ?? "Завдаток", occurredAt: input.occurredAt,
+      amount: input.amount, method: input.method, key, reason: "prepayment", comment: input.comment ?? "Передоплата", occurredAt: input.occurredAt,
     });
     const balances = await refreshMoneyStatus(tx, booking.id);
     await audit(tx, actor, "ledger.prepayment", { type: "Booking", id: booking.id }, { amount: input.amount, ...posted });

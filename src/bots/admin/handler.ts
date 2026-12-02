@@ -33,7 +33,7 @@ import { claimInboundEvent } from "@/server/services/inbound-events";
 import { completeMaintenance } from "@/server/services/inventory";
 import { recordDepositReceived, recordPayment, refundDeposit, withholdDeposit } from "@/server/services/ledger";
 import { inspectUnit } from "@/server/services/returns";
-import { bootstrapOwner, canDeleteStaff, createStaffAccount, deactivateStaff, deleteStaff, listStaff, loginStaff, resetStaffPassword } from "@/server/services/staff";
+import { bootstrapOwner, canDeleteStaff, createStaffAccount, deactivateStaff, deleteStaff, listStaff, loginStaff, resetStaffPassword, welcomeNewStaff } from "@/server/services/staff";
 import { replyToSupport } from "@/server/services/support";
 import { bookingLine, cardButtons, renderCard, STATUS_CODES } from "./card";
 import { miniAppUrl } from "@/bots/client/render";
@@ -58,6 +58,10 @@ class Ui {
   ) {}
   async send(text: string, markup?: ReplyMarkup | ReplyKeyboard) {
     await this.safe(() => this.api.sendMessage(this.chatId, text, markup ? { reply_markup: markup } : {}));
+  }
+  /** Like send, but a failure is thrown: the caller must know the message did not arrive (the staff welcome). */
+  async sendStrict(text: string) {
+    await this.api.sendMessage(this.chatId, text);
   }
   /** Replaces the message the button belongs to (falls back to a new message). */
   async show(text: string, markup?: ReplyMarkup) {
@@ -213,6 +217,13 @@ async function loginFlow(update: TelegramUpdate, ui: Ui, telegramId: number) {
   }
   const msg = update.message!;
   const text = msg.text?.trim() ?? "";
+  // A person the owner added by Telegram username writes for the first time: the welcome with the position, the
+  // login and a new password, once (D-089). Telegram does not let a bot write first.
+  if (msg.from && (await welcomeNewStaff(msg.from, (welcome) => ui.sendStrict(welcome)))) {
+    await setState(ui.chatId, { step: "login" });
+    await ui.send("Введіть логін:");
+    return;
+  }
   const state = await getState(ui.chatId);
   if (text.startsWith("/") || !state || (state.step !== "login" && state.step !== "password")) {
     await setState(ui.chatId, { step: "login" });
@@ -229,7 +240,8 @@ async function loginFlow(update: TelegramUpdate, ui: Ui, telegramId: number) {
     const actor = await loginStaff(BigInt(telegramId), state.login, text);
     await clearState(ui.chatId);
     const staff = await getPrisma().staffUser.findUniqueOrThrow({ where: { telegramId: BigInt(telegramId) } });
-    await ui.send(`✅ Вітаємо, ${escapeHtml(staff.name)}! Ви увійшли в адмін-бот.`, menuKeyboard(actor));
+    const position = staff.position ? `\nВаша посада: ${escapeHtml(staff.position)}.` : "";
+    await ui.send(`✅ Вітаємо, ${escapeHtml(staff.name)}! Ви увійшли в адмін-бот.${position}`, menuKeyboard(actor));
   } catch (error) {
     const locked = error instanceof DomainError && (error.details as { reason?: string } | undefined)?.reason === "locked";
     await setState(ui.chatId, { step: "login" });
@@ -278,7 +290,7 @@ async function onMenu(action: keyof typeof MENU, actor: Actor, ui: Ui) {
       return showStats(actor, ui);
     case "photos":
       if (!hasPermission(actor, Permission.CATALOG_MANAGE)) throw new DomainError("FORBIDDEN", "catalog");
-      return openCatalog(ui, "Фото, ціна за добу, застава і «Чим більше — тим вигідніше» — у панелі: Каталог → костюм.");
+      return openCatalog(ui, "Фото, ціна за добу, завдаток і «Чим більше — тим вигідніше» — у панелі: Каталог → костюм.");
     case "settings":
       if (!hasPermission(actor, Permission.SETTINGS_MANAGE)) throw new DomainError("FORBIDDEN", "settings");
       return settingsMenu(ui);
@@ -299,7 +311,7 @@ async function onText(text: string, state: AdminState, actor: Actor, ui: Ui) {
     }
     case "withholdReason":
       await setState(ui.chatId, { step: "confirmWithhold", bookingId: state.bookingId, opId: state.opId, amount: state.amount, reason: text.slice(0, 500) });
-      return ui.send(`Утримати із застави <b>${formatUAH(state.amount)}</b>?\nПричина: ${escapeHtml(text)}`, {
+      return ui.send(`Утримати із завдатку <b>${formatUAH(state.amount)}</b>?\nПричина: ${escapeHtml(text)}`, {
         inline_keyboard: [[{ text: "✋ Так, утримати", callback_data: "ok:withhold" }], CANCEL_ROW],
       });
     case "cancelReason":
@@ -384,7 +396,7 @@ async function onCallback(data: string, actor: Actor, staff: StaffUser, ui: Ui) 
       if (a === "withhold" && state?.step === "confirmWithhold") {
         await withholdDeposit(actor, { bookingId: state.bookingId, amount: state.amount, reason: state.reason, idempotencyKey: state.opId });
         await clearState(ui.chatId);
-        await ui.show(`✋ Утримано ${formatUAH(state.amount)} із застави.`);
+        await ui.show(`✋ Утримано ${formatUAH(state.amount)} із завдатку.`);
         return showCard(state.bookingId, actor, ui, false);
       }
       if (a === "cancel" && state?.step === "confirmCancel") {
@@ -490,12 +502,12 @@ async function onAction(action: string, bookingId: string, actor: Actor, ui: Ui)
     case "dep": {
       const suggested = Math.max(0, booking.depositAmount - balances.depositReceived);
       await setState(ui.chatId, { step: "amount", op: "dep", bookingId, opId, suggested });
-      return askAmount(`🔒 Застава за <b>${escapeHtml(booking.number)}</b>. Вкажіть отриману суму (грн):`, suggested, ui);
+      return askAmount(`🔒 Завдаток за <b>${escapeHtml(booking.number)}</b>. Вкажіть отриману суму (грн):`, suggested, ui);
     }
     case "depr":
     case "depw": {
       await setState(ui.chatId, { step: "amount", op: action, bookingId, opId, suggested: balances.depositHeld });
-      const title = action === "depr" ? "💸 Повернення застави" : "✋ Утримання із застави";
+      const title = action === "depr" ? "💸 Повернення завдатку" : "✋ Утримання із завдатку";
       return askAmount(`${title} (на руках ${formatUAH(balances.depositHeld)}). Вкажіть суму (грн):`, balances.depositHeld, ui);
     }
     case "cncl":
@@ -598,8 +610,8 @@ async function showStats(actor: Actor, ui: Ui) {
       `Нараховано оренди за місяць: ${formatUAH(s.money.rentRevenueMonth)}`,
       `Продажі за місяць: ${formatUAH(s.money.saleRevenueMonth)}`,
       `Отримано оплат за місяць: ${formatUAH(s.money.paymentsMonth)}`,
-      `Застави на руках зараз: ${formatUAH(s.money.depositsHeldNow)} (не дохід)`,
-      `Утримано застав за місяць: ${formatUAH(s.money.depositsWithheldMonth)}`,
+      `Завдатки на руках зараз: ${formatUAH(s.money.depositsHeldNow)} (не дохід)`,
+      `Утримано завдатків за місяць: ${formatUAH(s.money.depositsWithheldMonth)}`,
     );
   }
   return ui.send(lines.join("\n"));
@@ -610,8 +622,9 @@ async function showStaff(actor: Actor, ui: Ui) {
   const ROLE: Record<string, string> = { OWNER: "власник", STAFF: "співробітник" };
   const lines = staff.map((s) => {
     const fin = s.permissions.includes(Permission.FINANCE) ? " + фінанси" : "";
-    const tg = s.telegramId ? "Telegram підключено" : "ще не входив";
-    return `• <b>${escapeHtml(s.name)}</b> — ${ROLE[s.role]}${fin}${s.login ? `, логін <code>${escapeHtml(s.login)}</code>` : ""}, ${tg}${s.isActive ? "" : ", ⛔ вимкнено"}`;
+    const tg = s.telegramId ? "Telegram підключено" : s.telegramUsername && !s.passwordHash ? `чекаємо, поки @${s.telegramUsername} напише боту` : "ще не входив";
+    const position = s.position ? ` (${escapeHtml(s.position)})` : "";
+    return `• <b>${escapeHtml(s.name)}</b>${position} — ${ROLE[s.role]}${fin}${s.login ? `, логін <code>${escapeHtml(s.login)}</code>` : ""}, ${tg}${s.isActive ? "" : ", ⛔ вимкнено"}`;
   });
   const own = actor.type === "STAFF" ? actor.staffId : "";
   const buttons: InlineButton[][] = [[{ text: "➕ Додати співробітника", callback_data: "stf:add" }]];
@@ -652,7 +665,7 @@ async function afterAmount(state: Extract<AdminState, { step: "amount" }>, amoun
 
 async function executeMoney(state: Extract<AdminState, { step: "method" }>, method: "CASH" | "CARD_TRANSFER" | "OTHER", actor: Actor, ui: Ui) {
   const input = { bookingId: state.bookingId, amount: state.amount, method, idempotencyKey: state.opId };
-  const label = { pay: "Оплату зафіксовано", dep: "Заставу зафіксовано", depr: "Повернення застави зафіксовано" }[state.op];
+  const label = { pay: "Оплату зафіксовано", dep: "Завдаток зафіксовано", depr: "Повернення завдатку зафіксовано" }[state.op];
   if (state.op === "pay") await recordPayment(actor, input);
   else if (state.op === "dep") await recordDepositReceived(actor, input);
   else await refundDeposit(actor, input);
@@ -754,7 +767,7 @@ async function onItemsEditor(op: string, arg: string | undefined, state: AdminSt
     if (draft.length === 0) return ui.send("Склад не може бути порожнім. Щоб прибрати все — скасуйте бронювання.");
     const res = await changeBookingItems(actor, { bookingId: state.bookingId, items: draft.map((d) => ({ variantId: d.variantId, quantity: d.qty })) });
     await clearState(ui.chatId);
-    await ui.show(`✅ Склад змінено. Оренда ${formatUAH(res.rentAmount)}, застава ${formatUAH(res.depositAmount)}.`);
+    await ui.show(`✅ Склад змінено. Оренда ${formatUAH(res.rentAmount)}, завдаток ${formatUAH(res.depositAmount)}.`);
     return showCard(state.bookingId, actor, ui, false);
   }
 }

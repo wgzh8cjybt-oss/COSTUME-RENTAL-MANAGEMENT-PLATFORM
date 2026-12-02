@@ -233,10 +233,10 @@ describe("buying a costume (D-066)", () => {
     const text = renderCard(data);
     expect(text).toContain("Купівля");
     expect(text).toContain("Отримання");
-    expect(text).not.toContain("Застава");
+    expect(text).not.toContain("Завдаток");
     const buttons = JSON.stringify(cardButtons(data, owner));
     expect(buttons).toContain("Видано покупцю");
-    expect(buttons).not.toContain("Застава отримана");
+    expect(buttons).not.toContain("Завдаток отримано");
     expect(buttons).not.toContain("Змінити дати");
   });
 });

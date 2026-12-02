@@ -109,7 +109,7 @@ describe("the owner changes the prices of an order (D-061)", () => {
     await changeBookingPrices(owner, { bookingId, rentAmount: 120_000, depositAmount: 143_650, reason: "знижка" }, { now: NOW });
     const n = await db().notification.findFirstOrThrow({ where: { bookingId, templateKey: "booking.prices_changed" } });
     const msg = await renderClientNotification(db(), { templateKey: n.templateKey, payload: n.payload, bookingId, locale: "uk" });
-    expect(plain(msg!.text)).toContain("Оренда: 1 200 ₴, застава: 1 436,50 ₴, разом: <b>2 636,50 ₴</b>");
+    expect(plain(msg!.text)).toContain("Оренда: 1 200 ₴, завдаток: 1 436,50 ₴, разом: <b>2 636,50 ₴</b>");
     const card = plain(renderCard((await getAdminBooking(owner, bookingId))!));
     expect(card).toContain("Ціни змінено вручну: знижка");
   });
@@ -150,7 +150,7 @@ describe("panel: «Ціни замовлення» (D-061)", () => {
     const owner = await makeOwner();
     await configure(owner);
     const acc = await createStaffAccount(owner, { name: "Ірина", role: "STAFF" });
-    await loginStaff(BigInt(STAFF_ID), acc.login, acc.password);
+    await loginStaff(BigInt(STAFF_ID), acc.login, acc.password!);
     const costume = await makeCostume(owner);
     const { bookingId } = await book(await makeCustomer(), pickupBooking(costume.variant()));
     const path = `/api/admin/bookings/${bookingId}`;

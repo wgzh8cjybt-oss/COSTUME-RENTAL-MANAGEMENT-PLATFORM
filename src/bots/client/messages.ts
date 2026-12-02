@@ -11,8 +11,8 @@ type Texts = Record<Locale, string>;
 
 export const NOTIFICATION_TEXTS = {
   "booking.confirmed": {
-    uk: "✅ Бронювання <b>{number}</b> підтверджено!\n\n🗓 {period}\n📦 {method}{addressLine}\n🎭 Оренда: {rent}\n🔒 Застава: {deposit}\n💳 Разом: <b>{total}</b>{prepaymentLine}\n\nОплата: {payment}.{holdLine}\nУсі деталі — у розділі «Мої оренди».",
-    ru: "✅ Бронирование <b>{number}</b> подтверждено!\n\n🗓 {period}\n📦 {method}{addressLine}\n🎭 Аренда: {rent}\n🔒 Залог: {deposit}\n💳 Итого: <b>{total}</b>{prepaymentLine}\n\nОплата: {payment}.{holdLine}\nВсе детали — в разделе «Мои аренды».",
+    uk: "✅ Бронювання <b>{number}</b> підтверджено!\n\n🗓 {period}\n📦 {method}{addressLine}\n🎭 Оренда: {rent}\n🔒 Завдаток: {deposit}\n💳 Разом: <b>{total}</b>{prepaymentLine}\n\nОплата: {payment}.{holdLine}\nУсі деталі — у розділі «Мої оренди».",
+    ru: "✅ Бронирование <b>{number}</b> подтверждено!\n\n🗓 {period}\n📦 {method}{addressLine}\n🎭 Аренда: {rent}\n🔒 Задаток: {deposit}\n💳 Итого: <b>{total}</b>{prepaymentLine}\n\nОплата: {payment}.{holdLine}\nВсе детали — в разделе «Мои аренды».",
   },
   "booking.cancelled": {
     uk: "Бронювання <b>{number}</b> скасовано. Якщо це помилка — напишіть нам тут.",
@@ -27,12 +27,12 @@ export const NOTIFICATION_TEXTS = {
     ru: "🗓 Даты бронирования <b>{number}</b> изменены: {period}.\nАренда: {rent}, итого: <b>{total}</b>.",
   },
   "booking.items_changed": {
-    uk: "🧺 Склад бронювання <b>{number}</b> змінено.\nОренда: {rent}, застава: {deposit}, разом: <b>{total}</b>.",
-    ru: "🧺 Состав бронирования <b>{number}</b> изменён.\nАренда: {rent}, залог: {deposit}, итого: <b>{total}</b>.",
+    uk: "🧺 Склад бронювання <b>{number}</b> змінено.\nОренда: {rent}, завдаток: {deposit}, разом: <b>{total}</b>.",
+    ru: "🧺 Состав бронирования <b>{number}</b> изменён.\nАренда: {rent}, задаток: {deposit}, итого: <b>{total}</b>.",
   },
   "booking.prices_changed": {
-    uk: "💰 Ціни бронювання <b>{number}</b> змінено.\nОренда: {rent}, застава: {deposit}, разом: <b>{total}</b>.",
-    ru: "💰 Цены бронирования <b>{number}</b> изменены.\nАренда: {rent}, залог: {deposit}, итого: <b>{total}</b>.",
+    uk: "💰 Ціни бронювання <b>{number}</b> змінено.\nОренда: {rent}, завдаток: {deposit}, разом: <b>{total}</b>.",
+    ru: "💰 Цены бронирования <b>{number}</b> изменены.\nАренда: {rent}, задаток: {deposit}, итого: <b>{total}</b>.",
   },
   "payment.awaited": {
     uk: "💳 Очікуємо оплату за бронювання <b>{number}</b>: <b>{total}</b>.{prepaymentLine}{holdLine}",
@@ -43,8 +43,8 @@ export const NOTIFICATION_TEXTS = {
     ru: "💜 Оплата {amount} за бронирование <b>{number}</b> получена. Спасибо!",
   },
   "deposit.received": {
-    uk: "🔒 Заставу {amount} за бронювання <b>{number}</b> отримано.",
-    ru: "🔒 Залог {amount} за бронирование <b>{number}</b> получен.",
+    uk: "🔒 Завдаток {amount} за бронювання <b>{number}</b> отримано.",
+    ru: "🔒 Задаток {amount} за бронирование <b>{number}</b> получен.",
   },
   "delivery.shipped": {
     uk: "🚚 Костюм за бронюванням <b>{number}</b> вже їде до вас Новою Поштою!\nТТН: <code>{ttn}</code>",
@@ -71,12 +71,12 @@ export const NOTIFICATION_TEXTS = {
     ru: "📬 Ждём возврат костюма по бронированию <b>{number}</b> до {deadline}.\n{returnHow}",
   },
   "return.received": {
-    uk: "✅ Костюм за бронюванням <b>{number}</b> повернувся до нас. Дякуємо! Після перевірки повідомимо про заставу.",
-    ru: "✅ Костюм по бронированию <b>{number}</b> вернулся к нам. Спасибо! После проверки сообщим о залоге.",
+    uk: "✅ Костюм за бронюванням <b>{number}</b> повернувся до нас. Дякуємо! Після перевірки повідомимо про завдаток.",
+    ru: "✅ Костюм по бронированию <b>{number}</b> вернулся к нам. Спасибо! После проверки сообщим о задатке.",
   },
   "deposit.refunded": {
-    uk: "💸 Повернули заставу {amount} за бронюванням <b>{number}</b>. Чекаємо вас знову! 🎭",
-    ru: "💸 Вернули залог {amount} по бронированию <b>{number}</b>. Ждём вас снова! 🎭",
+    uk: "💸 Повернули завдаток {amount} за бронюванням <b>{number}</b>. Чекаємо вас знову! 🎭",
+    ru: "💸 Вернули задаток {amount} по бронированию <b>{number}</b>. Ждём вас снова! 🎭",
   },
   "booking.overdue": {
     uk: "⚠️ Термін повернення за бронюванням <b>{number}</b> минув ({deadline}). Будь ласка, поверніть костюм якнайшвидше або напишіть нам тут.",
@@ -169,7 +169,7 @@ export const BOT_TEXTS = {
   btnNew: { uk: "✨ Новинки", ru: "✨ Новинки" },
   btnView: { uk: "👀 Переглянути", ru: "👀 Посмотреть" },
   newTitle: { uk: "✨ <b>Нове в каталозі</b>", ru: "✨ <b>Новое в каталоге</b>" },
-  newCaption: { uk: "<b>{name}</b>\nвід {price} / доба · застава {deposit}", ru: "<b>{name}</b>\nот {price} / сутки · залог {deposit}" },
+  newCaption: { uk: "<b>{name}</b>\nвід {price} / доба · завдаток {deposit}", ru: "<b>{name}</b>\nот {price} / сутки · задаток {deposit}" },
   newCaptionBuy: { uk: "🛍 Можна купити — {sale}", ru: "🛍 Можно купить — {sale}" },
   newMore: { uk: "Усі костюми, вільні дати й бронювання — у каталозі 👇", ru: "Все костюмы, свободные даты и бронирование — в каталоге 👇" },
   newEmpty: {
@@ -198,8 +198,8 @@ export const BOT_TEXTS = {
     ru: "Пока мы принимаем только текстовые сообщения. Опишите, пожалуйста, вопрос словами 🙏",
   },
   prepaymentLine: {
-    uk: "\n💰 Завдаток: <b>{prepayment}</b> — сплачується при замовленні, решта — при отриманні.",
-    ru: "\n💰 Задаток: <b>{prepayment}</b> — оплачивается при заказе, остаток — при получении.",
+    uk: "\n💰 Передоплата: <b>{prepayment}</b> — сплачується при замовленні, решта — при отриманні.",
+    ru: "\n💰 Предоплата: <b>{prepayment}</b> — оплачивается при заказе, остаток — при получении.",
   },
   holdLine: { uk: "\n⏳ Оплатіть до {holdUntil}, інакше бронювання скасується автоматично.", ru: "\n⏳ Оплатите до {holdUntil}, иначе бронирование отменится автоматически." },
   returnPickup: { uk: "📍 Поверніть, будь ласка, за адресою: {address}", ru: "📍 Верните, пожалуйста, по адресу: {address}" },

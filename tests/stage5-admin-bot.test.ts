@@ -78,7 +78,7 @@ describe("admin bot (stage 5)", () => {
     expect(tg.calls.some((c) => c.method === "deleteMessage")).toBe(true);
     expect(tg.lastText()).toContain("Невірний логін або пароль");
     await run(text(login, STAFF_TG));
-    await run(text(password, STAFF_TG));
+    await run(text(password!, STAFF_TG));
     expect(tg.lastText()).toContain("Вітаємо, Марія Коваль");
     expect((await db().staffUser.findUniqueOrThrow({ where: { login } })).telegramId).toBe(BigInt(STAFF_TG));
 
@@ -95,7 +95,7 @@ describe("admin bot (stage 5)", () => {
       await run(text("nope-nope", 700000003));
     }
     await run(text(second.login, 700000003));
-    await run(text(second.password, 700000003));
+    await run(text(second.password!, 700000003));
     expect(tg.lastText()).toContain("Забагато невдалих спроб");
   });
 
@@ -143,7 +143,7 @@ describe("admin bot (stage 5)", () => {
     const { login, password } = await createStaffAccount(owner, { name: "Ірина", role: "STAFF" });
     await run(text("/start", STAFF_TG));
     await run(text(login, STAFF_TG));
-    await run(text(password, STAFF_TG));
+    await run(text(password!, STAFF_TG));
     tg.reset();
     await run(press(`bk:${bookingId}`, STAFF_TG));
     expect(tg.buttons()).not.toContain(`a:depw:${bookingId}`);
@@ -157,7 +157,7 @@ describe("admin bot (stage 5)", () => {
     await run(press(`a:depw:${bookingId}`));
     await run(text("500"));
     await run(text("пляма на рукаві"));
-    expect(tg.lastText()).toContain("Утримати із застави");
+    expect(tg.lastText()).toContain("Утримати із завдатку");
     await run(press("ok:withhold"));
     const b = await db().booking.findUniqueOrThrow({ where: { id: bookingId } });
     expect(b.depositStatus).toBe("WITHHELD");

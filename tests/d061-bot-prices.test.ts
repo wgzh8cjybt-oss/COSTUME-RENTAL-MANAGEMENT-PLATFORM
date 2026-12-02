@@ -54,7 +54,7 @@ describe("admin bot: «✏️ Змінити ціни» opens the order in the p
     const { login, password } = await createStaffAccount(owner, { name: "Ірина", role: "STAFF" });
     await run(text("/start", STAFF_TG));
     await run(text(login, STAFF_TG));
-    await run(text(password, STAFF_TG));
+    await run(text(password!, STAFF_TG));
     tg.reset();
     await run(press(`bk:${bookingId}`, STAFF_TG));
     expect(priceButton()).toBeUndefined();
