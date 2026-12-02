@@ -227,7 +227,9 @@ describe("buying a costume (D-066)", () => {
     await transitionBooking(owner, { bookingId: id, to: "PREPARING" });
     await transitionBooking(owner, { bookingId: id, to: "READY_TO_SHIP" });
     const panel = await getPanelBooking(owner, id);
-    expect(panel.actions.transitions).toContain("COMPLETED");
+    // «Видано покупцю» goes through the hand-over check since D-092, not a plain button.
+    expect(panel.actions.transitions).not.toContain("COMPLETED");
+    expect(panel.actions.handover).toMatchObject({ kind: "HANDOVER", target: "COMPLETED" });
     expect(panel.reminders.active).toBe(false);
     const data = (await getAdminBooking(owner, id))!;
     const text = renderCard(data);
@@ -235,7 +237,7 @@ describe("buying a costume (D-066)", () => {
     expect(text).toContain("Отримання");
     expect(text).not.toContain("Завдаток");
     const buttons = JSON.stringify(cardButtons(data, owner));
-    expect(buttons).toContain("Видано покупцю");
+    expect(buttons).not.toContain("Видано покупцю");
     expect(buttons).not.toContain("Завдаток отримано");
     expect(buttons).not.toContain("Змінити дати");
   });

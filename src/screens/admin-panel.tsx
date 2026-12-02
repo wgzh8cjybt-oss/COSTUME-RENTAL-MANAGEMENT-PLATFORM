@@ -2,13 +2,14 @@
 
 import { useState } from "react";
 import { api, ApiError } from "@/client/api";
-import { dobyUk, formatDate, formatDateTime, formatMoney } from "@/client/format";
+import { dobyUk, formatDate, formatDateTime, formatMoney, pick } from "@/client/format";
 import { useFetch } from "@/client/use-fetch";
 import { confirmDialog, haptic } from "@/client/telegram";
 import { hoursList, notificationLabel } from "@/i18n/notification-labels";
 import { normalizeUaPhone } from "@/lib/phone";
 import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, InfoTip, Notice, Row, Section, Sheet, Skeleton, TextArea, TextInput, cx } from "@/ui/kit";
 import { openExternal, openTelegram } from "@/client/telegram";
+import { handoverProblemText, type HandoverProblem } from "@/i18n/handover-problems";
 import { NP_STATUS_TEXT, NpConnectionBlock, NpCreateSheet, NpDocBlock, NpPlacePicker, type NpDoc, type NpPlace, type NpStatus } from "./admin-np";
 
 /** Panel building blocks: login, roles, order actions, team, business settings (D-057). */
@@ -37,6 +38,8 @@ function apiError(e: unknown): string {
     case "AMOUNT_EXCEEDS_BALANCE": return "Сума більша за доступний залишок.";
     case "INVALID_TRANSITION": return "Цей крок зараз недоступний.";
     case "VALIDATION": return reason === "no_username" ? "Спершу вкажіть Telegram-юзернейм працівника." : "Перевірте введені дані.";
+    case "CONTROL_REQUIRED": return "Видача й відправка — тільки з перевіркою: заповніть «🔒 Перевірка» нижче.";
+    case "CONTROL_MISMATCH": return "Перевірка не пройшла — нічого не видано. Подивіться, що не збіглося.";
     case "CONFLICT":
       if (reason === "username_taken") return "Цей Telegram-юзернейм уже є в команді.";
       if (reason === "already_linked") return "Працівник уже увійшов — привітання не потрібне.";
@@ -117,7 +120,11 @@ export type PanelBooking = {
     pickupAddressMissing?: boolean;
     inspect: Array<{ unitId: string; inventoryNumber: string; inflatable: boolean }>;
     suggested: { prepayment: number; payment: number; deposit: number; depositHeld: number };
+    /** The hand-over / shipment check (D-092); null when it is not the moment or not allowed. */
+    handover: HandoverPlan | null;
   };
+  /** Checks of this order (D-092): the confirmation and any failed tries. */
+  checks: CheckRow[];
   reminders: { hours: number[]; deadline: string; active: boolean };
   notifications: Array<{ templateKey: string; status: string; createdAt: string; sentAt: string | null }>;
   /** Nova Poshta waybill data (D-069); null for pickup and for finished orders. */
@@ -232,6 +239,146 @@ export function TtnCardPanel({ data, onChange }: { data: PanelBooking; onChange:
   );
 }
 
+type HandoverPlan = {
+  kind: "HANDOVER" | "SHIPMENT"; target: string;
+  pieces: Array<{ inventoryNumber: string; name: unknown; sizeLabel: string }>;
+  waybill: string | null; recipient: string | null;
+};
+type CheckRow = { id: string; kind: "HANDOVER" | "SHIPMENT"; ok: boolean; staff: string | null; createdAt: string; reviewedAt: string | null; problems: HandoverProblem[] };
+
+/**
+ * «🔒 Перевірка перед видачею / відправкою» (owner 02.12.2026, D-092): the numbers from the costume tags and, for
+ * Nova Poshta, the TTN and the recipient's phone from the parcel label. A mismatch stops the hand-over; the owner
+ * sees it at once.
+ */
+function HandoverForm({ plan, bookingId, onChange }: { plan: HandoverPlan; bookingId: string; onChange: (d: PanelBooking) => void }) {
+  const shipment = plan.kind === "SHIPMENT";
+  const [numbers, setNumbers] = useState<string[]>(() => plan.pieces.map(() => ""));
+  const [ttn, setTtn] = useState("");
+  const [phone, setPhone] = useState("");
+  const [problems, setProblems] = useState<HandoverProblem[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const ready = numbers.every((n) => n.trim()) && (!shipment || (ttn.replace(/\D/g, "").length >= 6 && /^\d{4}$/.test(phone.trim())));
+  const submit = async () => {
+    setBusy(true);
+    setProblems(null);
+    setError(null);
+    try {
+      const fresh = await api.post<PanelBooking>(`/api/admin/bookings/${bookingId}`, {
+        type: "handover", unitNumbers: numbers, ...(shipment ? { waybillNumber: ttn, phoneLast4: phone.trim() } : {}),
+      });
+      haptic("success");
+      onChange(fresh);
+    } catch (e) {
+      haptic("error");
+      const err = e as ApiError;
+      if (err.code === "CONTROL_MISMATCH") setProblems((err.details as { problems?: HandoverProblem[] } | null)?.problems ?? []);
+      else setError(apiError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Section title={shipment ? "🔒 Перевірка перед відправкою" : "🔒 Перевірка перед видачею"}>
+      <Card className="space-y-3">
+        <div className="text-[15px]">
+          <p className="font-semibold">Візьміть:</p>
+          {plan.pieces.map((p, i) => <p key={i}>• {pick(p.name, "uk")} · {p.sizeLabel} — <b className="whitespace-nowrap">{p.inventoryNumber}</b></p>)}
+        </div>
+        <p className="text-sm text-hint">Перепишіть номер з бирки кожного костюма, який віддаєте, — так видно, що це саме він.</p>
+        {plan.pieces.map((_, i) => (
+          <Field key={i} label={plan.pieces.length > 1 ? `Номер з бирки, штука ${i + 1} з ${plan.pieces.length}` : "Номер з бирки"}>
+            <TextInput
+              value={numbers[i]}
+              onChange={(e) => setNumbers((all) => all.map((v, k) => (k === i ? e.target.value : v)))}
+              placeholder="напр. MOUSE-01-001"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+          </Field>
+        ))}
+        {shipment && (
+          <>
+            <Field label="Номер ТТН з наклейки на посилці"><TextInput inputMode="numeric" value={ttn} onChange={(e) => setTtn(e.target.value)} placeholder="20 4500 0000 0000" /></Field>
+            <Field label={`Отримувач${plan.recipient ? ` ${plan.recipient}` : ""}: 4 останні цифри телефону з наклейки`}>
+              <TextInput inputMode="numeric" maxLength={4} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))} placeholder="1234" />
+            </Field>
+          </>
+        )}
+        {problems && (
+          <Notice tone="danger">
+            <p className="font-semibold">Не збігається — {shipment ? "посилку не відправлено" : "костюм не видано"}:</p>
+            {problems.map((p, i) => <p key={i}>• {handoverProblemText(p)}</p>)}
+            <p className="mt-1 text-xs">Власник уже бачить це. Виправте й перевірте ще раз.</p>
+          </Notice>
+        )}
+        {error && <Notice tone="danger">{error}</Notice>}
+        <Button block loading={busy} disabled={!ready} onClick={submit}>{shipment ? "✅ Перевірено — відправлено" : "✅ Перевірено — видано"}</Button>
+      </Card>
+    </Section>
+  );
+}
+
+/** Who handed the order over or sent it and when (the confirmation), and the tries that did not match (D-092). */
+function ChecksHistory({ checks }: { checks: CheckRow[] }) {
+  if (checks.length === 0) return null;
+  return (
+    <Section title="Перевірки видачі">
+      <Card className="space-y-2">
+        {checks.map((c) => (
+          <div key={c.id} className="text-sm">
+            <p className={c.ok ? "text-ok" : "text-danger"}>
+              {c.ok ? (c.kind === "SHIPMENT" ? "✅ Відправлено, все збіглося" : "✅ Видано, все збіглося") : "⚠️ Не збіглося — не видано"}
+              <span className="text-hint"> · {c.staff ?? "—"} · {formatDateTime(c.createdAt)}</span>
+            </p>
+            {c.problems.map((p, i) => <p key={i} className="text-hint">• {handoverProblemText(p)}</p>)}
+          </div>
+        ))}
+      </Card>
+    </Section>
+  );
+}
+
+/** The owner's list of failed checks (D-092) on the orders screen: what, who, when; «Переглянуто». */
+export function ControlProblems() {
+  const query = useFetch<{ problems: Array<CheckRow & { bookingId: string; number: string }> }>("/api/admin/control");
+  const [busy, setBusy] = useState<string | null>(null);
+  const open = (query.data?.problems ?? []).filter((p) => !p.reviewedAt);
+  if (open.length === 0) return null;
+  return (
+    <Card className="space-y-3 ring-2 ring-danger/50">
+      <p className="font-semibold text-danger">⚠️ Помилки перевірки видачі: {open.length}</p>
+      {open.map((p) => (
+        <div key={p.id} className="space-y-1 border-t border-line pt-2 text-sm">
+          <p>
+            <a href={`/admin/orders/${p.bookingId}`} className="font-semibold text-accent">{p.number}</a>
+            <span className="text-hint"> · {p.kind === "SHIPMENT" ? "відправка" : "видача"} · {p.staff ?? "—"} · {formatDateTime(p.createdAt)}</span>
+          </p>
+          {p.problems.map((x, i) => <p key={i}>• {handoverProblemText(x)}</p>)}
+          <Button
+            variant="secondary"
+            loading={busy === p.id}
+            onClick={async () => {
+              setBusy(p.id);
+              try {
+                await api.post(`/api/admin/control/${p.id}`, {});
+                haptic("success");
+                query.reload();
+              } finally {
+                setBusy(null);
+              }
+            }}
+          >
+            Переглянуто
+          </Button>
+        </div>
+      ))}
+    </Card>
+  );
+}
+
 export function OrderActions({ data, onChange }: { data: PanelBooking; onChange: (d: PanelBooking) => void }) {
   const { actions: a, booking: b } = data;
   const sale = b.kind === "SALE";
@@ -240,6 +387,7 @@ export function OrderActions({ data, onChange }: { data: PanelBooking; onChange:
   return (
     <div className="space-y-4">
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+      {a.handover && <HandoverForm key={`${a.handover.target}:${a.handover.pieces.map((p) => p.inventoryNumber).join(",")}`} plan={a.handover} bookingId={b.id} onChange={onChange} />}
       {a.transitions.length > 0 && (
         <Section title="Наступний крок">
           <div className="grid gap-2">
@@ -251,6 +399,7 @@ export function OrderActions({ data, onChange }: { data: PanelBooking; onChange:
           </div>
         </Section>
       )}
+      <ChecksHistory checks={data.checks ?? []} />
       {a.inspect.map((u) => <InspectForm key={u.unitId} unit={u} busy={busy} onSubmit={(body) => act({ type: "inspect", unitId: u.unitId, ...body }, `Огляд ${u.inventoryNumber} збережено.`)} />)}
       {data.waybillDraft && <TtnCardPanel data={data} onChange={onChange} />}
       {a.money && <MoneyForm data={data} busy={busy} onSubmit={act} />}

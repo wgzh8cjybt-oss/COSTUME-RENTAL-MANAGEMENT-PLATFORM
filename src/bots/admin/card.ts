@@ -10,7 +10,7 @@ import type { Actor } from "@/server/auth/actor";
 import { hasPermission, Permission } from "@/server/auth/permissions";
 import { escapeHtml, type InlineButton, type ReplyMarkup } from "@/server/integrations/telegram/bot-api";
 import type { AdminBooking } from "@/server/services/admin-queries";
-import { canTransition, OUT_WITH_CUSTOMER, PRE_HANDOVER, PREPARED } from "@/server/services/booking/status";
+import { canTransition, handoverTarget, isControlledTransition, OUT_WITH_CUSTOMER, PRE_HANDOVER, PREPARED } from "@/server/services/booking/status";
 
 /** Booking card and action buttons for the admin bot (SPEC §15). Every button maps to a service call. */
 
@@ -131,10 +131,13 @@ export function cardButtons({ booking: b, balances }: AdminBooking, actor: Actor
   const status = b.status;
   const sale = b.kind === "SALE";
   const transitions = Object.entries(STATUS_CODES)
-    // Rentals complete after the inspection, never by a plain button.
-    .filter(([, s]) => s !== status && (sale || s !== "COMPLETED") && canTransition(status, s, b.deliveryMethod, b.kind))
+    // Rentals complete after the inspection, never by a plain button; «Видано» / «Відправлено» — with the check (D-092).
+    .filter(([, s]) => s !== status && (sale || s !== "COMPLETED") && canTransition(status, s, b.deliveryMethod, b.kind) && !isControlledTransition(b, s))
     .map(([code, s]) => ({ text: statusButton(s, b), callback_data: `st:${code}:${id}` }));
   for (let i = 0; i < transitions.length; i += 2) rows.push(transitions.slice(i, i + 2));
+  // The check is in the panel: numbers from the tags, the TTN and the recipient from the label (D-092).
+  const checkUrl = handoverTarget(b) ? miniAppUrl(`/admin/orders/${id}`) : null;
+  if (checkUrl) rows.push([{ text: b.deliveryMethod === "NOVA_POSHTA" ? "🔒 Відправити з перевіркою" : "🔒 Видати з перевіркою", web_app: { url: checkUrl } }]);
 
   if (status === "RETURNED" || status === "INSPECTION") rows.push([{ text: "🔍 Огляд після повернення", callback_data: `a:insp:${id}` }]);
 

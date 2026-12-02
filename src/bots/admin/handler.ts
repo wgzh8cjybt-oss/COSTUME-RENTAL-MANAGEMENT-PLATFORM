@@ -36,6 +36,7 @@ import { inspectUnit } from "@/server/services/returns";
 import { bootstrapOwner, canDeleteStaff, createStaffAccount, deactivateStaff, deleteStaff, listStaff, loginStaff, resetStaffPassword, welcomeNewStaff } from "@/server/services/staff";
 import { replyToSupport } from "@/server/services/support";
 import { bookingLine, cardButtons, renderCard, STATUS_CODES } from "./card";
+import { isControlledTransition } from "@/server/services/booking/status";
 import { miniAppUrl } from "@/bots/client/render";
 import { staffActor } from "./render";
 import { clearState, getState, setState, type AdminState } from "./session";
@@ -380,6 +381,15 @@ async function onCallback(data: string, actor: Actor, staff: StaffUser, ui: Ui) 
     case "st": {
       const to = STATUS_CODES[a as keyof typeof STATUS_CODES];
       if (!to) return;
+      // «Видано» / «Відправлено» only with the check in the panel (D-092): an old button cannot skip it.
+      const current = await getPrisma().booking.findUnique({ where: { id: b! }, select: { status: true, deliveryMethod: true, kind: true } });
+      if (current && isControlledTransition(current, to)) {
+        const url = miniAppUrl(`/admin/orders/${b}`);
+        return ui.send(
+          "🔒 Видача й відправка — з перевіркою: відкрийте замовлення в панелі й введіть номери з бирок костюмів (для Нової Пошти — ще ТТН і 4 цифри телефону з наклейки).",
+          url ? { inline_keyboard: [[{ text: "🔒 Відкрити перевірку", web_app: { url } }]] } : undefined,
+        );
+      }
       const res = await transitionBooking(actor, { bookingId: b!, to });
       if (res.penalty) await ui.send(`⚠️ Нараховано штраф за прострочення: ${formatUAH(res.penalty.amount)} (${res.penalty.lateDays} доб.)`);
       return showCard(b!, actor, ui, true);

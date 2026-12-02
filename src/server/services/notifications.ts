@@ -46,6 +46,8 @@ export const Template = {
   ADMIN_ONLINE_PAYMENT: "admin.online_payment",
   /** Client bot added to / promoted in / removed from a Telegram group (stage 6C). */
   ADMIN_GROUP_STATUS: "admin.group_status",
+  /** A hand-over / shipment check found a wrong costume, TTN or recipient (D-092): owners only. */
+  ADMIN_CONTROL_FAILED: "admin.control_failed",
   /** Broadcast message; text and buttons come from the Broadcast row (stage 6C). */
   BROADCAST: "broadcast",
 } as const;
@@ -80,9 +82,13 @@ export async function notifyCustomer(
 /** One notification per active staff member. */
 export async function notifyStaff(
   tx: Tx,
-  input: { bookingId?: string | null; template: TemplateKey; eventKey: string; payload: Prisma.InputJsonValue },
+  input: {
+    bookingId?: string | null; template: TemplateKey; eventKey: string; payload: Prisma.InputJsonValue;
+    /** Only these roles (e.g. the owner for control errors, D-092); everyone active by default. */
+    roles?: Array<"OWNER" | "STAFF">;
+  },
 ): Promise<void> {
-  const staff = await tx.staffUser.findMany({ where: { isActive: true }, select: { id: true } });
+  const staff = await tx.staffUser.findMany({ where: { isActive: true, ...(input.roles ? { role: { in: input.roles } } : {}) }, select: { id: true } });
   if (staff.length === 0) return;
   await tx.notification.createMany({
     data: staff.map((s) => ({

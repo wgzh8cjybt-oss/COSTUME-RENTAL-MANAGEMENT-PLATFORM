@@ -8,13 +8,14 @@ import { parseInput } from "@/server/validation";
 import { getAdminBooking } from "./admin-queries";
 import { cancelBooking, changeBookingPrices, transitionBooking } from "./booking";
 import { manualPricesOf } from "./booking/changes";
-import { canTransition, PRE_HANDOVER } from "./booking/status";
+import { canTransition, isControlledTransition, PRE_HANDOVER } from "./booking/status";
 import { addWaybill, saveWaybillCard, setParcelDetails, updatePickupDetails } from "./delivery";
 import { prepaymentDue, recordDepositReceived, recordPayment, recordPrepayment, refundDeposit, withholdDeposit } from "./ledger";
 import { inspectUnit } from "./returns";
 import { cancelWaybillViaApi, createWaybillViaApi, npPrintLink } from "./nova-poshta";
 import { getSettings } from "./settings";
 import { buildWaybillDraft, WAYBILL_DRAFT_SELECT } from "./waybill-draft";
+import { confirmHandover, getHandoverPlan, listBookingChecks } from "./handover-control";
 import { novaPoshtaApiStatus } from "@/server/integrations/nova-poshta/status";
 
 /**
@@ -48,9 +49,12 @@ export async function getPanelBooking(actor: Actor, bookingId: string) {
     linked,
     balances: canSeeFinance ? balances : null,
     actions: {
+      // «Видано» / «Відправлено» is not a plain button: it goes through the check below (D-092).
       transitions: PANEL_TRANSITIONS.filter(
-        (s) => s !== status && (sale || s !== "COMPLETED") && canTransition(status, s, b.deliveryMethod, b.kind),
+        (s) => s !== status && (sale || s !== "COMPLETED") && canTransition(status, s, b.deliveryMethod, b.kind) && !isControlledTransition(b, s),
       ),
+      /** The hand-over / shipment check (D-092): which pieces, the TTN and the recipient to compare with. */
+      handover: hasPermission(actor, Permission.BOOKINGS_MANAGE) ? await getHandoverPlan(b.id) : null,
       canCancel: canTransition(status, "CANCELLED", b.deliveryMethod, b.kind),
       money: hasPermission(actor, Permission.PAYMENTS_RECORD) && status !== "CANCELLED",
       finance: hasPermission(actor, Permission.FINANCE),
@@ -82,6 +86,8 @@ export async function getPanelBooking(actor: Actor, bookingId: string) {
         PRE_HANDOVER.includes(status) || status === "PREPARING" || status === "READY_TO_SHIP"),
     },
     notifications,
+    /** Checks of this order (D-092): who handed it over / sent it and when, and any failed tries. */
+    checks: await listBookingChecks(b.id),
     /** Everything for the Nova Poshta waybill, to copy into the NP app now / send via the API later (D-069). */
     waybillDraft: open && b.deliveryMethod === "NOVA_POSHTA" ? buildWaybillDraft(b, settings.novaPoshta, balances, novaPoshtaApiStatus(settings.novaPoshta)) : null,
   };
@@ -92,6 +98,13 @@ const method = z.enum(["CASH", "CARD_TRANSFER", "OTHER"]);
 
 export const panelAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("status"), to: z.enum(PANEL_TRANSITIONS as [BookingStatus, ...BookingStatus[]]) }),
+  /** «Видано» / «Відправлено» with the check (D-092). */
+  z.object({
+    type: z.literal("handover"),
+    unitNumbers: z.array(z.string().max(60)).max(60),
+    waybillNumber: z.string().max(40).optional(),
+    phoneLast4: z.string().max(12).optional(),
+  }),
   z.object({ type: z.literal("cancel"), reason: z.string().trim().min(2).max(500) }),
   money.extend({ type: z.literal("payment"), method }),
   money.extend({ type: z.literal("deposit"), method }),
@@ -148,8 +161,16 @@ export async function performPanelAction(actor: Actor, bookingId: string, raw: P
   const id = parseInput(z.uuid(), bookingId);
   switch (a.type) {
     case "status": {
+      const current = await getPrisma().booking.findUnique({ where: { id }, select: { status: true, deliveryMethod: true, kind: true } });
+      if (current && isControlledTransition(current, a.to)) {
+        throw new DomainError("CONTROL_REQUIRED", "Hand-over goes through the check", { to: a.to });
+      }
       const res = await transitionBooking(actor, { bookingId: id, to: a.to as Exclude<BookingStatus, "CANCELLED" | "NEW_REQUEST"> });
       return res.penalty ? { note: `penalty:${res.penalty.amount}:${res.penalty.lateDays}` } : {};
+    }
+    case "handover": {
+      const res = await confirmHandover(actor, { bookingId: id, unitNumbers: a.unitNumbers, waybillNumber: a.waybillNumber, phoneLast4: a.phoneLast4 });
+      return res.alreadyDone ? { note: "already_done" } : {};
     }
     case "cancel":
       await cancelBooking(actor, { bookingId: id, reason: a.reason });

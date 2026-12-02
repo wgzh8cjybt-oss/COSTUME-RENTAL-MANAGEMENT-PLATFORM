@@ -377,6 +377,7 @@ model StaffUser {
   updatedAt           DateTime       @updatedAt @db.Timestamptz(3)
   notifications       Notification[]
   broadcasts          Broadcast[]
+  handoverChecks      HandoverCheck[]
 }
 
 // ───────────────────────────── Catalog ─────────────────────────────
@@ -753,6 +754,8 @@ model Booking {
   inspections      ReturnInspection[]
   notifications    Notification[]
   paymentIntents   PaymentIntent[]
+  /// Hand-over / shipment checks by staff (D-092).
+  handoverChecks   HandoverCheck[]
 
   @@unique([customerId, idempotencyKey])
   @@index([status])
@@ -1177,4 +1180,34 @@ model PaymentIntent {
 
   @@index([bookingId])
   @@index([status, createdAt])
+}
+
+// ───────────────────────────── Hand-over control (D-092) ─────────────────────────────
+
+enum HandoverCheckKind {
+  /// Pickup: the costume is handed to the customer.
+  HANDOVER
+  /// Nova Poshta: the parcel is sent.
+  SHIPMENT
+}
+
+/// Before «Видано» / «Відправлено» staff type what they see on the costume tags, the parcel label (TTN) and the
+/// recipient's phone (owner 02.12.2026). A mismatch stops the hand-over and is shown to the owner. Never deleted.
+model HandoverCheck {
+  id           String            @id @default(uuid(7)) @db.Uuid
+  bookingId    String            @db.Uuid
+  booking      Booking           @relation(fields: [bookingId], references: [id])
+  staffId      String?           @db.Uuid
+  staff        StaffUser?        @relation(fields: [staffId], references: [id])
+  kind         HandoverCheckKind
+  ok           Boolean
+  /// Expected and entered unit numbers, TTN, recipient phone digits; the problems found.
+  details      Json
+  /// The owner looked at a failed check.
+  reviewedAt   DateTime?         @db.Timestamptz(3)
+  reviewedById String?           @db.Uuid
+  createdAt    DateTime          @default(now()) @db.Timestamptz(3)
+
+  @@index([bookingId, createdAt])
+  @@index([ok, reviewedAt, createdAt])
 }

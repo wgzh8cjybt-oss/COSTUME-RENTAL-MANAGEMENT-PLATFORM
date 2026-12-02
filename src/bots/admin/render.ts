@@ -4,6 +4,7 @@ import type { Db } from "@/server/db/tx";
 import { escapeHtml, type ReplyMarkup } from "@/server/integrations/telegram/bot-api";
 import { getAdminBooking } from "@/server/services/admin-queries";
 import { formatUAH } from "@/lib/money";
+import { handoverProblemText, type HandoverProblem } from "@/i18n/handover-problems";
 import { cardButtons, renderCard } from "./card";
 
 export function staffActor(s: Pick<StaffUser, "id" | "role" | "permissions">): Actor {
@@ -50,6 +51,21 @@ export async function renderAdminNotification(
         text: `❌ ${p.kind === "SALE" ? "Замовлення на купівлю" : "Бронювання"} <b>${str(p.number)}</b> скасовано.\nПричина: ${str(p.reason) || "—"}`,
         replyMarkup: n.bookingId ? openButton(n.bookingId) : undefined,
       };
+    case "admin.control_failed": {
+      // A hand-over / shipment check did not match (D-092): the owner sees what and who.
+      const problems = (Array.isArray(p.problems) ? p.problems : []) as HandoverProblem[];
+      const shipment = p.kind === "SHIPMENT";
+      return {
+        text: [
+          `⚠️ <b>Перевірка ${shipment ? "відправки" : "видачі"} не пройшла</b> · <b>${str(p.number)}</b>`,
+          `Працівник: ${str(p.staff) || "—"}`,
+          ...problems.map((x) => `• ${escapeHtml(handoverProblemText(x))}`),
+          "",
+          `${shipment ? "Посилку не відправлено" : "Костюм не видано"} — система зупинила. Перевірте, будь ласка.`,
+        ].join("\n"),
+        replyMarkup: n.bookingId ? openButton(n.bookingId) : undefined,
+      };
+    }
     case "admin.unit_conflict":
       return {
         text: `⚠️ <b>${str(p.number)}</b>: закріплений екземпляр став недоступним (${str(p.reason)}), а вільної заміни немає. Переназначте екземпляр або змініть бронювання.`,

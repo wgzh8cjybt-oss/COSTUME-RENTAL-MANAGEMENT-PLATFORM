@@ -18,7 +18,7 @@ import { Badge, Button, Card, Chip, EmptyState, ErrorState, Field, InfoTip, Noti
 import { Photo } from "@/ui/photo";
 import { BookingStatusBadge, DepositBadge, PaymentBadge } from "@/ui/status";
 import { HELP } from "./admin-help";
-import { AccessDenied, BusinessSettings, LoginForm, type Me, OrderActions, type PanelBooking, ProfileCard, roleLabel, TeamBody, TtnCardPanel } from "./admin-panel";
+import { AccessDenied, BusinessSettings, ControlProblems, LoginForm, type Me, OrderActions, type PanelBooking, ProfileCard, roleLabel, TeamBody, TtnCardPanel } from "./admin-panel";
 
 /**
  * Owner / staff panel (stage 6B, D-057). Opened from the admin bot (menu button «Панель»).
@@ -135,7 +135,9 @@ type BookingRow = {
 };
 
 /** A purchase (D-066): when it is handed over — the pickup time or the day the parcel arrives. */
-const handoverOf = (b: { pickupAt: string | null; startDate: string }) => (b.pickupAt ? formatDateTime(b.pickupAt) : formatDate(b.startDate));
+/** A purchase: the pickup time, «not chosen» for a pickup without one (D-090), or the day the parcel arrives. */
+const handoverOf = (b: { pickupAt: string | null; startDate: string; deliveryMethod?: string }) =>
+  b.pickupAt ? formatDateTime(b.pickupAt) : b.deliveryMethod === "PICKUP" ? "час не обрано — узгодьте з клієнтом" : formatDate(b.startDate);
 
 function KindTag({ kind }: { kind: "RENTAL" | "SALE" }) {
   return kind === "SALE" ? <Badge tone="ok">🛍 Купівля</Badge> : null;
@@ -203,6 +205,8 @@ function OrdersBody() {
   if (!me) return null;
   return (
     <div className="space-y-4">
+      {/* Failed hand-over checks — the owner sees them first (D-092). */}
+      {me.can.staff && <ControlProblems />}
       <TextInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="Пошук: номер, імʼя, телефон, SKU, ТТН" />
       {!q && (
         <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4">

@@ -21,6 +21,10 @@ export type DomainErrorCode =
   | "NOT_CONFIGURED"
   /** Nova Poshta refused or did not answer (D-078); the message is theirs, `details.retryable` says if trying again helps. */
   | "NP_ERROR"
+  /** A hand-over / shipment check found a wrong costume, TTN or recipient (D-092); `details.problems`. */
+  | "CONTROL_MISMATCH"
+  /** «Видано» / «Відправлено» goes through the check (D-092), not a plain status button. */
+  | "CONTROL_REQUIRED"
   | "RATE_LIMITED";
 
 export class DomainError extends Error {

@@ -70,3 +70,20 @@ export function assertTransition(from: BookingStatus, to: BookingStatus, method:
     throw new DomainError("INVALID_TRANSITION", `Transition ${from} → ${to} is not allowed`, { from, to, method, kind });
   }
 }
+
+type Movable = { status: BookingStatus; deliveryMethod: string; kind: string };
+
+/**
+ * The step staff confirm with a check (D-092): from «Готово» to the customer (pickup) or to Nova Poshta — the costume
+ * numbers, the TTN and the recipient are compared first (services/handover-control.ts).
+ */
+export function handoverTarget(b: Movable): Exclude<BookingStatus, "CANCELLED" | "NEW_REQUEST"> | null {
+  if (b.status !== "READY_TO_SHIP") return null;
+  if (b.deliveryMethod === "NOVA_POSHTA") return "SHIPPED_TO_CUSTOMER";
+  return b.kind === "SALE" ? "COMPLETED" : "RENTAL_ACTIVE";
+}
+
+/** A plain status button must not skip the check (panel and admin bot). */
+export function isControlledTransition(b: Movable, to: BookingStatus): boolean {
+  return handoverTarget(b) === to;
+}

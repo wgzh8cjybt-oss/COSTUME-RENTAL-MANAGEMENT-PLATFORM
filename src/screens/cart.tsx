@@ -505,7 +505,7 @@ export function CartScreen() {
 
         {allOk && periodComplete && bookingOpen && (
           <Card>
-            <Notice tone="ok">{t("cart.available")}</Notice>
+            <Notice tone="ok">{t(hasRent ? "cart.available" : "cart.availableBuy")}</Notice>
             <div className="mt-3">
               {hasRent && rentalQuote && (
                 <>
