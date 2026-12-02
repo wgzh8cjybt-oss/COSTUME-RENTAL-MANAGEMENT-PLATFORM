@@ -1348,7 +1348,16 @@ function StaffStatus({ s, botLink, onWelcomeAgain }: { s: StaffRow; botLink: str
       </div>
     );
   }
-  return <p className="text-sm text-hint">ще не входив</p>;
+  // Added before the welcome existed (a password was handed out by hand) and a username is known now (D-097).
+  if (s.telegramUsername) {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm text-hint">ще не входив</p>
+        <Button variant="secondary" block onClick={onWelcomeAgain}>📨 Надіслати привітання з логіном і паролем</Button>
+      </div>
+    );
+  }
+  return <p className="text-sm text-hint">ще не входив{s.isSelf ? "" : " — додайте Telegram-юзернейм («✏️ Змінити дані»), щоб бот надіслав привітання"}</p>;
 }
 
 function StaffEditor({ s, onSaved, onCancel }: { s: StaffRow; onSaved: (welcomeSent: boolean) => void; onCancel: () => void }) {
@@ -1439,7 +1448,7 @@ export function TeamBody() {
         : `Видати ${s.name} новий пароль? Старий перестане діяти.`,
       deactivate: `Вимкнути доступ для ${s.name}? Потім його можна повернути кнопкою «Новий пароль».`,
       delete: `Видалити ${s.name} з команди назавжди? Доступ зникне одразу, логін звільниться. Історія замовлень і дій збережеться. Повернути можна лише новим обліковим записом.`,
-      welcome: `Надіслати ${s.name} привітання знову? Старий пароль перестане діяти, новий прийде в привітанні, щойно @${s.telegramUsername} напише боту.`,
+      welcome: `Надіслати ${s.name} привітання з логіном і новим паролем? Старий пароль перестане діяти.`,
     }[action];
     if (!(await confirmDialog(q))) return;
     setError(null);

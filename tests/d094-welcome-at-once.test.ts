@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { processAdminUpdate } from "@/bots/admin/handler";
 import type { TelegramUpdate } from "@/server/integrations/telegram/bot-api";
-import { createStaffAccount, resendStaffWelcome, welcomeKnownStaff } from "@/server/services/staff";
+import { createStaffAccount, resendStaffWelcome, updateStaffProfile, welcomeKnownStaff } from "@/server/services/staff";
 import { db, makeOwner, resetDb } from "./helpers";
 import { fakeTelegram } from "./fake-telegram";
 
@@ -56,6 +56,20 @@ describe("the welcome goes at once to someone who already opened the admin bot (
     expect(tg.lastText()).toContain("Ви увійшли в адмін-бот.");
     expect(tg.lastText()).toContain("Ваша посада: Менеджер з видачі.");
     expect((await db().staffUser.findUniqueOrThrow({ where: { id: created.staffId } })).telegramId).toBe(BigInt(MAX_TG));
+  });
+
+  it("added the old way (password handed out, no username): add the username, «Надіслати привітання» → it goes (D-097)", async () => {
+    await run(text("/start", MAX_TG, "Maksym_Koval"));
+    const owner = await makeOwner();
+    const old = await createStaffAccount(owner, { name: "Коваль Максим" }); // before D-089: login + password shown to the owner
+    expect(old.password).toBeTruthy();
+    await updateStaffProfile(owner, { staffId: old.staffId, telegramUsername: "@maksym_koval", position: "Кур'єр" });
+    expect(await welcomeKnownStaff(old.staffId, async () => {})).toBe(false); // the old password is still there
+    await resendStaffWelcome(owner, { staffId: old.staffId }); // the panel button
+    const sent: string[] = [];
+    expect(await welcomeKnownStaff(old.staffId, async (_chat, t) => { sent.push(t); })).toBe(true);
+    expect(sent[0]).toContain("Вас обрано на посаду: <b>Кур'єр</b>.");
+    expect(sent[0]).toContain(`Логін: <code>${old.login}</code>`);
   });
 
   it("never opened the bot, or a month ago, or already in the team → waits for «Старт»; a failed send changes nothing", async () => {
