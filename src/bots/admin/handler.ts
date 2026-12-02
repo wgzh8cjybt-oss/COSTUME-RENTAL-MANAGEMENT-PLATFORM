@@ -33,12 +33,13 @@ import { claimInboundEvent } from "@/server/services/inbound-events";
 import { completeMaintenance } from "@/server/services/inventory";
 import { recordDepositReceived, recordPayment, refundDeposit, withholdDeposit } from "@/server/services/ledger";
 import { inspectUnit } from "@/server/services/returns";
-import { bootstrapOwner, canDeleteStaff, createStaffAccount, deactivateStaff, deleteStaff, listStaff, loginStaff, resetStaffPassword, welcomeNewStaff } from "@/server/services/staff";
+import { bootstrapOwner, canDeleteStaff, createStaffAccount, deactivateStaff, deleteStaff, listStaff, loginStaff, rememberAdminBotContact, resetStaffPassword, welcomeNewStaff } from "@/server/services/staff";
 import { replyToSupport } from "@/server/services/support";
 import { bookingLine, cardButtons, renderCard, STATUS_CODES } from "./card";
 import { isControlledTransition } from "@/server/services/booking/status";
 import { miniAppUrl } from "@/bots/client/render";
 import { staffActor } from "./render";
+import { welcomeMarkup } from "./welcome";
 import { clearState, getState, setState, type AdminState } from "./session";
 import { applySetting, settingButtons, settingsMenu, SETTINGS_FIELDS } from "./settings";
 
@@ -209,6 +210,9 @@ export async function handleAdminUpdate(update: TelegramUpdate, deps: AdminDeps)
 // ───────────────────────────── Login ─────────────────────────────
 
 async function loginFlow(update: TelegramUpdate, ui: Ui, telegramId: number) {
+  // Remember the chat (D-094): when the owner adds this username, the welcome comes here at once.
+  const who = update.message?.from ?? update.callback_query?.from;
+  if (who) await rememberAdminBotContact(who).catch((error: unknown) => console.error("admin bot contact", error instanceof Error ? error.message : error));
   if (update.callback_query) {
     await getPrisma().auditLog.create({
       data: { actorType: "SYSTEM", action: "auth.staff_denied", success: false, data: { telegramId: String(telegramId), context: "admin_bot:callback" } },
@@ -221,9 +225,7 @@ async function loginFlow(update: TelegramUpdate, ui: Ui, telegramId: number) {
   // A person the owner added by Telegram username writes for the first time: the welcome with the position, the
   // login and a new password, once (D-089). Telegram does not let a bot write first.
   // The welcome also opens the panel: the person can log in there with the same login and password.
-  const panel = miniAppUrl("/admin");
-  const panelButton: ReplyMarkup | undefined = panel ? { inline_keyboard: [[{ text: "📱 Відкрити панель", web_app: { url: panel } }]] } : undefined;
-  if (msg.from && (await welcomeNewStaff(msg.from, (welcome) => ui.sendStrict(welcome, panelButton)))) {
+  if (msg.from && (await welcomeNewStaff(msg.from, (welcome) => ui.sendStrict(welcome, welcomeMarkup())))) {
     await setState(ui.chatId, { step: "login" });
     await ui.send("Введіть логін:");
     return;

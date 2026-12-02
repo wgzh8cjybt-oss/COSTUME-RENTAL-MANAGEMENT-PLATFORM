@@ -1211,3 +1211,15 @@ model HandoverCheck {
   @@index([bookingId, createdAt])
   @@index([ok, reviewedAt, createdAt])
 }
+
+/// Someone without access wrote to the admin bot (D-094): when the owner adds this username to the team, the
+/// welcome with the login and password goes to them at once (Telegram lets a bot write only to people who started it).
+model AdminBotContact {
+  telegramId BigInt   @id
+  /// Telegram username, lower case, without «@».
+  username   String?
+  lastSeenAt DateTime @db.Timestamptz(3)
+
+  @@index([username, lastSeenAt])
+}
+

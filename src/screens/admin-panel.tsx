@@ -1300,7 +1300,7 @@ function StaffStatus({ s, botLink, onWelcomeAgain }: { s: StaffRow; botLink: str
   return <p className="text-sm text-hint">ще не входив</p>;
 }
 
-function StaffEditor({ s, onSaved, onCancel }: { s: StaffRow; onSaved: () => void; onCancel: () => void }) {
+function StaffEditor({ s, onSaved, onCancel }: { s: StaffRow; onSaved: (welcomeSent: boolean) => void; onCancel: () => void }) {
   const [draft, setDraft] = useState<ProfileDraft>(() => draftOf(s));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1315,9 +1315,9 @@ function StaffEditor({ s, onSaved, onCancel }: { s: StaffRow; onSaved: () => voi
     setBusy(true);
     setError(null);
     try {
-      await api.patch(`/api/admin/staff/${s.id}`, changed);
+      const res = await api.patch<{ welcomeSent?: boolean }>(`/api/admin/staff/${s.id}`, changed);
       haptic("success");
-      onSaved();
+      onSaved(res.welcomeSent === true);
     } catch (e) {
       setError(apiError(e));
     } finally {
@@ -1354,7 +1354,7 @@ export function TeamBody() {
   const [draft, setDraft] = useState<ProfileDraft>(EMPTY_PROFILE);
   const [role, setRole] = useState("STAFF");
   const [creds, setCreds] = useState<{ login: string; password: string } | null>(null);
-  const [welcome, setWelcome] = useState<{ name: string; username: string } | null>(null);
+  const [welcome, setWelcome] = useState<{ name: string; username: string; sent: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -1366,11 +1366,11 @@ export function TeamBody() {
     setError(null);
     setWelcome(null);
     try {
-      const res = await api.post<{ login: string; password: string | null; telegramUsername: string | null }>("/api/admin/staff", {
+      const res = await api.post<{ login: string; password: string | null; telegramUsername: string | null; welcomeSent?: boolean }>("/api/admin/staff", {
         ...profilePayload(draft), role: role === "OWNER" ? "OWNER" : "STAFF", permissions: role === "FIN" ? ["finance"] : [],
       });
       if (res.password) setCreds({ login: res.login, password: res.password });
-      else if (res.telegramUsername) setWelcome({ name: draft.name.trim(), username: res.telegramUsername });
+      else if (res.telegramUsername) setWelcome({ name: draft.name.trim(), username: res.telegramUsername, sent: res.welcomeSent === true });
       haptic("success");
       setDraft(EMPTY_PROFILE);
       query.reload();
@@ -1394,10 +1394,14 @@ export function TeamBody() {
     setError(null);
     setDone(null);
     try {
-      const res = await api.post<{ login?: string; password?: string }>(`/api/admin/staff/${s.id}`, { action });
+      const res = await api.post<{ login?: string; password?: string; welcomeSent?: boolean }>(`/api/admin/staff/${s.id}`, { action });
       if (res.login && res.password) setCreds({ login: res.login, password: res.password });
       if (action === "delete") setDone(`${s.name} видалено з команди.`);
-      if (action === "welcome") setDone(`Готово: щойно @${s.telegramUsername} напише адмін-боту, він отримає нове привітання з логіном і паролем.`);
+      if (action === "welcome") {
+        setDone(res.welcomeSent
+          ? `✅ Нове привітання з логіном і паролем уже надіслано @${s.telegramUsername} в адмін-бот.`
+          : `Готово: щойно @${s.telegramUsername} напише адмін-боту, він отримає нове привітання з логіном і паролем.`);
+      }
       haptic("success");
       query.reload();
     } catch (e) {
@@ -1413,11 +1417,19 @@ export function TeamBody() {
       {welcome && (
         <Card className="space-y-2 ring-2 ring-accent">
           <p className="font-semibold">✅ {welcome.name} — у команді</p>
-          <p className="text-sm">
-            Щойно <b>@{welcome.username}</b> відкриє адмін-бот і натисне «Старт», бот надішле привітання з посадою, логіном і паролем.
-            Telegram не дозволяє боту написати першим — надішліть людині посилання на бот:
-          </p>
-          <ShareBotLink botLink={botLink} name={welcome.name} />
+          {welcome.sent ? (
+            <p className="text-sm">
+              Привітання з посадою, логіном і паролем <b>уже надіслано</b> @{welcome.username} в адмін-бот. Він вводить їх там — і може працювати.
+            </p>
+          ) : (
+            <>
+              <p className="text-sm">
+                Щойно <b>@{welcome.username}</b> відкриє адмін-бот і натисне «Старт», бот надішле привітання з посадою, логіном і паролем.
+                Telegram не дозволяє боту написати першим тому, хто бот ще не відкривав, — надішліть людині посилання на бот:
+              </p>
+              <ShareBotLink botLink={botLink} name={welcome.name} />
+            </>
+          )}
           <Button variant="ghost" block onClick={() => setWelcome(null)}>Готово</Button>
         </Card>
       )}
@@ -1438,7 +1450,15 @@ export function TeamBody() {
               <StaffStatus s={s} botLink={botLink} onWelcomeAgain={() => staffAction(s, "welcome")} />
               <PrivateDetails s={s} />
               {editing === s.id ? (
-                <StaffEditor s={s} onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); query.reload(); }} />
+                <StaffEditor
+                  s={s}
+                  onCancel={() => setEditing(null)}
+                  onSaved={(welcomeSent) => {
+                    setEditing(null);
+                    if (welcomeSent) setDone(`✅ Привітання з логіном і паролем надіслано @${s.telegramUsername ?? ""} в адмін-бот.`);
+                    query.reload();
+                  }}
+                />
               ) : (
                 <div className="grid grid-cols-2 gap-2">
                   <Button variant="secondary" className={cx(s.isSelf && "col-span-2")} onClick={() => setEditing(s.id)}>✏️ Змінити дані</Button>
@@ -1466,8 +1486,8 @@ export function TeamBody() {
             Власник: усе, включно з каталогом, налаштуваннями й командою.
           </p>
           <p className="text-xs text-hint">
-            З юзернеймом: бот сам надішле людині привітання з посадою, логіном і паролем, щойно вона відкриє адмін-бот. Без юзернейма —
-            логін і пароль покажемо вам один раз, передасте самі.
+            З юзернеймом: бот сам надішле людині привітання з посадою, логіном і паролем — одразу, якщо вона вже відкривала
+            адмін-бот, або щойно натисне в ньому «Старт». Без юзернейма — логін і пароль покажемо вам один раз, передасте самі.
           </p>
           <Button block loading={busy} disabled={draft.name.trim().length < 2} onClick={create}>Створити</Button>
         </Card>

@@ -1,4 +1,5 @@
 import { authenticateStaffRequest } from "@/server/auth/staff-session";
+import { sendWelcomeIfKnown } from "@/bots/admin/welcome";
 import { adminBotApi } from "@/server/integrations/telegram/bot-api";
 import { json, readJson, route } from "@/server/http";
 import { canDeleteStaff, createStaffAccount, listStaff, type createStaffInput } from "@/server/services/staff";
@@ -41,5 +42,7 @@ export const GET = route(async (request: Request) => {
 export const POST = route(async (request: Request) => {
   const { actor } = await authenticateStaffRequest(request);
   const res = await createStaffAccount(actor, (await readJson(request)) as z.input<typeof createStaffInput>);
-  return json({ ...res, botLink: await adminBotLink() }, { status: 201 });
+  // Already wrote to the admin bot → the welcome with the login and password goes now (D-094).
+  const welcomeSent = res.welcome === "pending" ? await sendWelcomeIfKnown(res.staffId) : false;
+  return json({ ...res, welcomeSent, botLink: await adminBotLink() }, { status: 201 });
 });

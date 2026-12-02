@@ -221,11 +221,35 @@ export function staffWelcomeText(staff: { name: string; position: string | null;
   ].join("\n");
 }
 
+type WelcomeTarget = { id: string; name: string; position: string | null; login: string | null };
+
 /**
- * A person the owner added with this Telegram username writes to the admin bot for the first time (D-089):
- * a password is made now, only its hash is stored, and the welcome with the login and password goes to this chat —
- * once. Telegram does not let a bot write first, so this is the earliest moment. If sending fails, nothing changes
- * and the next message tries again.
+ * The welcome itself (D-089): a password is made now, only its hash is stored, and the message with the login and
+ * password is sent — once (the account must still have no password and no Telegram). If sending fails, nothing
+ * changes, so the next try works.
+ */
+async function deliverWelcome(staff: WelcomeTarget, telegramId: number | bigint, send: (text: string) => Promise<unknown>, now: Date): Promise<boolean> {
+  if (!staff.login) return false;
+  const db = getPrisma();
+  const password = generatePassword();
+  const claimed = await db.staffUser.updateMany({
+    where: { id: staff.id, passwordHash: null, telegramId: null, deletedAt: null, isActive: true },
+    data: { passwordHash: await hashPassword(password), passwordSetAt: now, welcomeSentAt: now, failedLoginAttempts: 0, lockedUntil: null },
+  });
+  if (claimed.count !== 1) return false; // already sent, or the owner took the password
+  try {
+    await send(staffWelcomeText({ name: staff.name, position: staff.position, login: staff.login }, password));
+  } catch (error) {
+    await db.staffUser.updateMany({ where: { id: staff.id, welcomeSentAt: now }, data: { passwordHash: null, passwordSetAt: null, welcomeSentAt: null } });
+    throw error;
+  }
+  await audit(db, SYSTEM_ACTOR, "staff.welcome_sent", { type: "StaffUser", id: staff.id }, { telegramId: String(telegramId) });
+  return true;
+}
+
+/**
+ * A person the owner added with this Telegram username writes to the admin bot (D-089): the welcome goes to this
+ * chat now. Telegram does not let a bot write first, so this is the earliest moment for someone who never opened it.
  */
 export async function welcomeNewStaff(
   from: { id: number; username?: string | null },
@@ -234,25 +258,47 @@ export async function welcomeNewStaff(
 ): Promise<boolean> {
   const username = from.username ? normalizeTelegramUsername(from.username) : null;
   if (!username) return false;
-  const db = getPrisma();
-  const staff = await db.staffUser.findFirst({
+  const staff = await getPrisma().staffUser.findFirst({
     where: { telegramUsername: username, deletedAt: null, isActive: true, telegramId: null, passwordHash: null, login: { not: null } },
   });
-  if (!staff?.login) return false;
-  const password = generatePassword();
-  const claimed = await db.staffUser.updateMany({
-    where: { id: staff.id, passwordHash: null, telegramId: null, deletedAt: null },
-    data: { passwordHash: await hashPassword(password), passwordSetAt: now, welcomeSentAt: now, failedLoginAttempts: 0, lockedUntil: null },
+  if (!staff) return false;
+  return deliverWelcome(staff, from.id, send, now);
+}
+
+/** Who wrote to the admin bot without access (D-094): their chat, to send the welcome as soon as the owner adds them. */
+export async function rememberAdminBotContact(from: { id: number; username?: string | null }, now = new Date()) {
+  const username = from.username ? normalizeTelegramUsername(from.username) : null;
+  await getPrisma().adminBotContact.upsert({
+    where: { telegramId: BigInt(from.id) },
+    create: { telegramId: BigInt(from.id), username, lastSeenAt: now },
+    update: { username, lastSeenAt: now },
   });
-  if (claimed.count !== 1) return false; // another update of the same person got here first
-  try {
-    await send(staffWelcomeText({ name: staff.name, position: staff.position, login: staff.login }, password));
-  } catch (error) {
-    await db.staffUser.updateMany({ where: { id: staff.id, welcomeSentAt: now }, data: { passwordHash: null, passwordSetAt: null, welcomeSentAt: null } });
-    throw error;
-  }
-  await audit(db, SYSTEM_ACTOR, "staff.welcome_sent", { type: "StaffUser", id: staff.id }, { telegramId: String(from.id) });
-  return true;
+}
+
+/** A chat seen in the last 30 days: an older one may belong to someone else by now. */
+const CONTACT_FRESH_DAYS = 30;
+
+/**
+ * Right after «Створити» (or a new username, or «Надіслати привітання знову») (owner 02.12.2026, D-094): if this
+ * person has already written to the admin bot, the welcome with the login and password goes to them at once.
+ * Otherwise it waits until they open the bot and press «Старт».
+ */
+export async function welcomeKnownStaff(
+  staffId: string,
+  send: (chatId: bigint, text: string) => Promise<unknown>,
+  now = new Date(),
+): Promise<boolean> {
+  const db = getPrisma();
+  const staff = await db.staffUser.findUnique({ where: { id: staffId } });
+  if (!staff?.telegramUsername || staff.passwordHash || staff.telegramId !== null || staff.deletedAt || !staff.isActive || !staff.login) return false;
+  const contact = await db.adminBotContact.findFirst({
+    where: { username: staff.telegramUsername, lastSeenAt: { gte: new Date(now.getTime() - CONTACT_FRESH_DAYS * 86_400_000) } },
+    orderBy: { lastSeenAt: "desc" },
+  });
+  if (!contact) return false;
+  // Someone already in the team under another account is not welcomed again.
+  if (await db.staffUser.findUnique({ where: { telegramId: contact.telegramId }, select: { id: true } })) return false;
+  return deliverWelcome(staff, contact.telegramId, (text) => send(contact.telegramId, text), now);
 }
 
 /** New password; the Telegram binding is removed so the person must log in again. */

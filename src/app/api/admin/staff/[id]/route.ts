@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sendWelcomeIfKnown } from "@/bots/admin/welcome";
 import { authenticateStaffRequest } from "@/server/auth/staff-session";
 import { json, readJson, route } from "@/server/http";
 import { deactivateStaff, deleteStaff, resendStaffWelcome, resetStaffPassword, updateStaffProfile, type updateStaffInput } from "@/server/services/staff";
@@ -19,7 +20,10 @@ export const POST = route(async (request: Request, ctx: { params: Promise<{ id: 
   const { action } = parseInput(body, await readJson(request));
   if (action === "reset") return json(await resetStaffPassword(actor, { staffId }));
   if (action === "delete") return json(await deleteStaff(actor, { staffId }));
-  if (action === "welcome") return json(await resendStaffWelcome(actor, { staffId }));
+  if (action === "welcome") {
+    const res = await resendStaffWelcome(actor, { staffId });
+    return json({ ...res, welcomeSent: await sendWelcomeIfKnown(staffId) });
+  }
   await deactivateStaff(actor, { staffId });
   return json({ ok: true });
 });
@@ -30,5 +34,7 @@ export const PATCH = route(async (request: Request, ctx: { params: Promise<{ id:
   const staffId = (await ctx.params).id;
   const raw = (await readJson(request)) as Omit<z.input<typeof updateStaffInput>, "staffId">;
   await updateStaffProfile(actor, { ...raw, staffId });
-  return json({ ok: true });
+  // A new username of someone still waiting for the welcome: send it now if they already wrote to the bot (D-094).
+  const welcomeSent = raw.telegramUsername ? await sendWelcomeIfKnown(staffId) : false;
+  return json({ ok: true, welcomeSent });
 });
